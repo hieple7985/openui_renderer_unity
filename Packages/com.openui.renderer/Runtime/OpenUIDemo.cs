@@ -13,13 +13,14 @@ namespace OpenUI
         [TextArea(8, 30)] public string sample = DefaultSample;
 
         public const string DefaultSample =
-@"root = Stack([title, card, tabs, chart, filter, summary, tags, form])
+@"root = Stack([title, card, tabs, chart, line, filter, summary, tags, form])
 $days = ""7""
 title = TextContent(""Q4 report"", ""large-heavy"")
 card = Card([CardHeader(""Summary"", ""Quarter over quarter""), TextContent(""Revenue is up 18% on last quarter."", ""default""), table])
 table = Table([Col(""Region"", [""EMEA"", ""APAC"", ""AMER""]), Col(""Revenue"", [""1.2M"", ""0.9M"", ""2.4M""])])
 tabs = Tabs([TabItem(""a"", ""Overview"", [TextContent(""Everything is on track."", ""default"")]), TabItem(""b"", ""Risks"", [TextContent(""APAC churn is rising."", ""default"")])])
 chart = BarChart([""Q1"", ""Q2"", ""Q3""], [Series(""Sales"", [4, 7, 9]), Series(""Costs"", [3, 4, 5])], ""grouped"")
+line = LineChart([""Mon"", ""Tue"", ""Wed"", ""Thu"", ""Fri""], [Series(""Visits"", [3, 5, 4, 8, 7]), Series(""Signups"", [1, 2, 2, 4, 5])])
 filter = FormControl(""Date range"", Select(""days"", [SelectItem(""7"", ""7 days""), SelectItem(""30"", ""30 days"")], null, null, $days))
 summary = TextContent(""Showing last "" + $days + "" days, total sales "" + @Sum([4, 7, 9]) * ($days == ""30"" ? 4 : 1))
 tags = Stack(@Each([""on track"", ""APAC risk""], ""t"", Tag(t)), ""row"")

@@ -185,6 +185,7 @@ namespace OpenUI
                 case "Table": BuildTable(b, parent); break;
                 case "Tabs": BuildTabs(b, parent); break;
                 case "BarChart": BuildBarChart(b, parent); break;
+                case "LineChart": BuildLineChart(b, parent); break;
                 default:
                     Label("[" + n.Name + "]", parent, fontSize - 2).color = Color.red; // component not supported yet
                     break;
@@ -296,6 +297,61 @@ namespace OpenUI
                     var buttons = bar.GetComponentsInChildren<Button>();
                     for (int k = 0; k < buttons.Length; k++) { buttons[k].GetComponent<Image>().color = k == idx ? Blue : new Color(0.85f, 0.85f, 0.88f); buttons[k].GetComponentInChildren<Text>().color = k == idx ? Color.white : Color.black; }
                 });
+            }
+        }
+
+        // Draws one polyline per series; points are normalized to the chart rect.
+        sealed class LineGraphic : MaskableGraphic
+        {
+            public List<List<float>> Lines = new List<List<float>>(); // y values in 0..1
+            public Color[] Colors;
+            protected override void OnPopulateMesh(VertexHelper vh)
+            {
+                vh.Clear();
+                var r = GetPixelAdjustedRect();
+                for (int s = 0; s < Lines.Count; s++)
+                {
+                    var pts = Lines[s];
+                    for (int i = 0; i + 1 < pts.Count; i++)
+                    {
+                        var a = new Vector2(r.xMin + r.width * (i + 0.5f) / pts.Count, r.yMin + r.height * pts[i]);
+                        var b = new Vector2(r.xMin + r.width * (i + 1.5f) / pts.Count, r.yMin + r.height * pts[i + 1]);
+                        var d = (b - a).normalized; var n = new Vector2(-d.y, d.x) * 1.5f;
+                        int v = vh.currentVertCount; var c = Colors[s % Colors.Length];
+                        vh.AddVert(a - n, c, Vector2.zero); vh.AddVert(a + n, c, Vector2.zero); vh.AddVert(b + n, c, Vector2.zero); vh.AddVert(b - n, c, Vector2.zero);
+                        vh.AddTriangle(v, v + 1, v + 2); vh.AddTriangle(v, v + 2, v + 3);
+                    }
+                }
+            }
+        }
+
+        void BuildLineChart(Bound b, Transform parent)
+        {
+            var labels = Flat(P(b, 0)).Select(OpenUIRuntime.ToStr).ToList();
+            var series = new List<List<double>>(); var names = new List<string>();
+            foreach (var s in Flat(P(b, 1)))
+                if (s is Bound sb) { names.Add(S(sb, 0)); series.Add(Flat(P(sb, 1)).Select(OpenUIRuntime.ToNum).ToList()); }
+            if (labels.Count == 0 || series.Count == 0) return;
+            double max = Math.Max(1e-9, series.SelectMany(x => x).DefaultIfEmpty(0).Max());
+            var palette = new[] { Blue, new Color(0.95f, 0.55f, 0.15f), new Color(0.25f, 0.7f, 0.45f), new Color(0.75f, 0.3f, 0.7f) };
+            var col = Group("LineChart", parent, false, 2);
+            var area = NewRect("Plot", col.transform);
+            area.AddComponent<CanvasRenderer>();
+            var g = area.AddComponent<LineGraphic>(); g.raycastTarget = false; g.Colors = palette;
+            g.Lines = series.Select(sr => sr.Select(v => (float)(v / max)).ToList()).ToList();
+            area.AddComponent<LayoutElement>().minHeight = 160;
+            var axis = NewRect("Labels", col.transform);
+            var h = axis.AddComponent<HorizontalLayoutGroup>(); h.childForceExpandWidth = true; h.childControlWidth = h.childControlHeight = true;
+            foreach (var l in labels) Label(l, axis.transform, fontSize - 3).alignment = TextAnchor.UpperCenter;
+            if (names.Any(x => x.Length > 0))
+            {
+                var legend = Group("Legend", col.transform, true, 12);
+                for (int k = 0; k < names.Count; k++)
+                {
+                    var sw = NewRect("Swatch", legend.transform); sw.AddComponent<Image>().color = palette[k % palette.Length];
+                    var sle = sw.AddComponent<LayoutElement>(); sle.minWidth = sle.preferredWidth = 12; sle.minHeight = sle.preferredHeight = 12;
+                    Label(names[k], legend.transform, fontSize - 3);
+                }
             }
         }
 

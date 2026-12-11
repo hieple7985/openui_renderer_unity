@@ -42,8 +42,8 @@ Add `OpenUI.OpenUIDemo` to an empty GameObject in any scene and press Play. It b
 | Functions: Count Sum Avg Min Max First Last Filter Sort Round Abs Floor Ceil Each | yes |
 | Actions: `@ToAssistant(msg, context)`, `@OpenUrl`, `Action([...])`, `@Run`, custom `@Name(...)` events | yes |
 | `Query` / `Mutation` through a synchronous `ToolProvider` callback | yes |
-| Components: Stack, Card, CardHeader, TextContent, Tag, Callout, Button, Buttons, Form, FormControl, Input, Select/SelectItem, Tabs/TabItem, Table/Col, BarChart/Series | yes |
-| Other library components (LineChart, PieChart, ...) | red `[Name]` placeholder |
+| Components: Stack, Card, CardHeader, TextContent, Tag, Callout, Button, Buttons, Form, FormControl, Input, Select/SelectItem, Tabs/TabItem, Table/Col, BarChart/LineChart/Series | yes |
+| Other library components (PieChart, ...) | red `[Name]` placeholder |
 | Validation rules on inputs, Query refresh interval, stored-message markers | not yet |
 
 Select is a click-to-cycle button rather than a dropdown. Parser and evaluator (`Runtime/Parser`) have no Unity dependency.
