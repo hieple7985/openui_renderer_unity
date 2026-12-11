@@ -27,7 +27,7 @@ Add `OpenUI.OpenUIDemo` to an empty GameObject in any scene and press Play. It b
 
 ## Status (v0.1)
 
-- Parser: all expression types, forward references, streaming-safe. Check: \`dotnet run --project tests/ParserCheck\`.
-- Components: Stack, Card, TextContent, Button, Buttons, Form, FormControl, Input, Select (click to cycle), Tabs/TabItem, Table/Col, BarChart/Series. Others render as a red \`[Name]\` placeholder.
+- Parser: all expression types, forward references, streaming-safe. Check: `dotnet run --project tests/ParserCheck`.
+- Components: Stack, Card, TextContent, Button, Buttons, Form, FormControl, Input, Select (click to cycle), Tabs/TabItem, Table/Col, BarChart/Series. Others render as a red `[Name]` placeholder.
 - Verified: the package compiles in Unity 6000.3 and the sample builds all its components in a headless Editor run. Not yet verified by eye in Play mode.
-- Not yet: form values passed to actions, \`@Run\`/\`@Set\` actions, more chart types.
+- Not yet: form values passed to actions, `@Run`/`@Set` actions, more chart types.
