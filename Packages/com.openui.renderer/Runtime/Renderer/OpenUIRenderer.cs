@@ -2,7 +2,6 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using UnityEngine;
-using UnityEngine.Events;
 using UnityEngine.UI;
 
 namespace OpenUI
@@ -15,47 +14,57 @@ namespace OpenUI
     {
         public Font font;
         public int fontSize = 16;
-        /// <summary>Raised for @ToAssistant("...") button actions.</summary>
-        public event Action<string> OnAssistantMessage;
-        /// <summary>Same click as OnAssistantMessage, plus the current value of every Input and Select by field name.</summary>
+
+        /// <summary>Every action the renderer does not run itself: @ToAssistant, @OpenUrl and custom @Name actions.</summary>
+        public event Action<OpenUIEvent> OnEvent;
+        /// <summary>Shortcut for @ToAssistant("...") with the current form values.</summary>
         public event Action<string, IReadOnlyDictionary<string, string>> OnAction;
+        public event Action<string> OnAssistantMessage;
 
-        // ponytail: one flat value store for all forms (field names are assumed unique); also keeps typed text across streaming rebuilds.
-        readonly Dictionary<string, string> formValues = new Dictionary<string, string>();
+        /// <summary>Backs Query() and Mutation(). Synchronous; throw to signal failure.</summary>
+        public Func<string, Dictionary<string, object>, object> ToolProvider { get => runtime.ToolProvider; set => runtime.ToolProvider = value; }
 
+        public OpenUIRuntime Runtime => runtime;
+
+        readonly OpenUIRuntime runtime = new OpenUIRuntime();
         string lastText;
+        string rootId;
         readonly Dictionary<string, int> tabSelection = new Dictionary<string, int>(); // survives rebuilds while streaming
         readonly Dictionary<string, int> selectChoice = new Dictionary<string, int>();
+
+        static readonly Color Blue = new Color(0.2f, 0.45f, 0.95f);
 
         public void SetText(string text)
         {
             if (text == lastText) return;
             lastText = text;
+            runtime.Load(OpenUILang.Parse(text, out rootId));
+            Rebuild();
+        }
+
+        void Rebuild()
+        {
             for (int i = transform.childCount - 1; i >= 0; i--) { var child = transform.GetChild(i).gameObject; if (Application.isPlaying) Destroy(child); else DestroyImmediate(child); }
-            var defs = OpenUILang.Parse(text, out var root);
-            if (root == null) return;
-            Build(defs[root], defs, transform, new HashSet<string> { root });
+            if (rootId == null) return;
+            Build(runtime.Eval(runtime.Defs[rootId], null), transform);
         }
 
         Font Font => font != null ? font : Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
 
-        static Node Resolve(Node n, Dictionary<string, Node> defs, HashSet<string> seen)
+        // ---- prop access ----
+        object P(Bound b, int i) => runtime.Eval(b.Node.Arg(i), b.Scope);
+        string S(Bound b, int i) => OpenUIRuntime.ToStr(P(b, i));
+        static List<object> Flat(object v)
         {
-            while (n != null && n.Kind == NodeKind.Ref)
-            {
-                if (!defs.TryGetValue(n.Name, out var next) || !seen.Add(n.Name)) return null; // unresolved yet (still streaming) or cyclic
-                n = next;
-            }
-            return n;
+            var res = new List<object>();
+            if (v is List<object> l) foreach (var x in l) res.AddRange(Flat(x));
+            else if (v != null) res.Add(v);
+            return res;
         }
+        List<Bound> Comps(object v) => Flat(v).OfType<Bound>().ToList();
+        List<Bound> Comps(Bound b, int i) => Comps(P(b, i));
 
-        static string Text(Node n, Dictionary<string, Node> defs)
-        {
-            n = Resolve(n, defs, new HashSet<string>());
-            if (n == null) return "";
-            return n.Kind == NodeKind.String ? n.Str : n.Kind == NodeKind.Number ? n.Num.ToString(System.Globalization.CultureInfo.InvariantCulture) : "";
-        }
-
+        // ---- layout helpers ----
         GameObject NewRect(string name, Transform parent)
         {
             var go = new GameObject(name, typeof(RectTransform));
@@ -81,154 +90,10 @@ namespace OpenUI
             return t;
         }
 
-        void Children(Node list, Dictionary<string, Node> defs, Transform parent, HashSet<string> seen)
-        {
-            list = Resolve(list, defs, new HashSet<string>(seen));
-            if (list == null || list.Kind != NodeKind.Array) return;
-            foreach (var c in list.Items) Build(c, defs, parent, seen);
-        }
-
-        void Build(Node n, Dictionary<string, Node> defs, Transform parent, HashSet<string> seen)
-        {
-            n = Resolve(n, defs, new HashSet<string>(seen));
-            if (n == null || n.Kind != NodeKind.Call) return;
-            switch (n.Name)
-            {
-                case "Stack":
-                case "Card":
-                {
-                    bool card = n.Name == "Card";
-                    int dirIdx = card ? 2 : 1;
-                    bool row = Text(n.Arg(dirIdx), defs) == "row";
-                    var go = Group(n.Name, parent, row, 8);
-                    if (card) { go.AddComponent<Image>().color = new Color(0.95f, 0.95f, 0.97f); go.GetComponent<HorizontalOrVerticalLayoutGroup>().padding = new RectOffset(12, 12, 12, 12); }
-                    Children(n.Arg(0), defs, go.transform, seen);
-                    break;
-                }
-                case "TextContent":
-                {
-                    var size = Text(n.Arg(1), defs);
-                    bool big = size.StartsWith("large");
-                    Label(Text(n.Arg(0), defs), parent, big ? fontSize + 8 : size == "small" ? fontSize - 3 : fontSize, size.EndsWith("heavy") ? FontStyle.Bold : FontStyle.Normal);
-                    break;
-                }
-                case "Buttons":
-                {
-                    var go = Group("Buttons", parent, Text(n.Arg(1), defs) != "column", 8);
-                    Children(n.Arg(0), defs, go.transform, seen);
-                    break;
-                }
-                case "Button":
-                {
-                    var go = NewRect("Button", parent);
-                    var img = go.AddComponent<Image>();
-                    bool primary = Text(n.Arg(2), defs) == "primary";
-                    img.color = primary ? new Color(0.2f, 0.45f, 0.95f) : new Color(0.85f, 0.85f, 0.88f);
-                    var btn = go.AddComponent<Button>();
-                    var lt = Label(Text(n.Arg(0), defs), go.transform, fontSize);
-                    lt.color = primary ? Color.white : Color.black; lt.alignment = TextAnchor.MiddleCenter;
-                    var le = go.AddComponent<LayoutElement>(); le.minHeight = fontSize * 2f; le.flexibleWidth = 0; le.preferredWidth = Mathf.Max(80, lt.preferredWidth + 24);
-                    var action = Resolve(n.Arg(1), defs, new HashSet<string>(seen));
-                    if (action != null && action.Kind == NodeKind.Call && action.Name == "@ToAssistant")
-                    {
-                        var msg = Text(action.Arg(0), defs);
-                        btn.onClick.AddListener(() =>
-                        {
-                            OnAssistantMessage?.Invoke(msg);
-                            OnAction?.Invoke(msg, new Dictionary<string, string>(formValues));
-                        });
-                    }
-                    break;
-                }
-                case "Form":
-                {
-                    var go = Group("Form", parent, false, 8);
-                    Children(n.Arg(2), defs, go.transform, seen);
-                    Build(n.Arg(1), defs, go.transform, seen);
-                    break;
-                }
-                case "FormControl":
-                {
-                    var go = Group("FormControl", parent, false, 2);
-                    Label(Text(n.Arg(0), defs), go.transform, fontSize - 2, FontStyle.Bold);
-                    Build(n.Arg(1), defs, go.transform, seen);
-                    break;
-                }
-                case "Input":
-                {
-                    var go = NewRect("Input", parent);
-                    go.AddComponent<Image>().color = new Color(0.9f, 0.9f, 0.93f);
-                    var field = go.AddComponent<InputField>();
-                    var ph = Label(Text(n.Arg(1), defs), go.transform, fontSize); ph.color = Color.gray; ph.fontStyle = FontStyle.Italic;
-                    var tx = Label("", go.transform, fontSize);
-                    foreach (var t in new[] { ph, tx }) { var r = t.rectTransform; r.anchorMin = Vector2.zero; r.anchorMax = Vector2.one; r.offsetMin = new Vector2(6, 2); r.offsetMax = new Vector2(-6, -2); }
-                    field.textComponent = tx; field.placeholder = ph;
-                    var fname = Text(n.Arg(0), defs);
-                    if (formValues.TryGetValue(fname, out var typed)) field.text = typed;
-                    field.onValueChanged.AddListener(v => formValues[fname] = v);
-                    go.AddComponent<LayoutElement>().minHeight = fontSize * 2f;
-                    break;
-                }
-                case "Table":
-                    BuildTable(n, defs, parent);
-                    break;
-                case "CardHeader":
-                {
-                    var go = Group("CardHeader", parent, false, 0);
-                    Label(Text(n.Arg(0), defs), go.transform, fontSize + 4, FontStyle.Bold);
-                    var sub = Text(n.Arg(1), defs);
-                    if (sub.Length > 0) Label(sub, go.transform, fontSize - 2).color = Color.gray;
-                    break;
-                }
-                case "Tabs":
-                    BuildTabs(n, defs, parent, seen);
-                    break;
-                case "Select":
-                    BuildSelect(n, defs, parent);
-                    break;
-                case "BarChart":
-                    BuildBarChart(n, defs, parent);
-                    break;
-                default:
-                    Label("[" + n.Name + "]", parent, fontSize - 2).color = Color.red; // component not supported yet
-                    break;
-            }
-        }
-
-        List<Node> Items(Node n, Dictionary<string, Node> defs)
-        {
-            var a = Resolve(n, defs, new HashSet<string>());
-            return a != null && a.Kind == NodeKind.Array ? a.Items.Select(i => Resolve(i, defs, new HashSet<string>())).Where(i => i != null).ToList() : new List<Node>();
-        }
-
-        void BuildTabs(Node n, Dictionary<string, Node> defs, Transform parent, HashSet<string> seen)
-        {
-            var items = Items(n.Arg(0), defs).Where(i => i.Kind == NodeKind.Call && i.Name == "TabItem").ToList();
-            if (items.Count == 0) return;
-            var go = Group("Tabs", parent, false, 6);
-            var bar = Group("TabBar", go.transform, true, 4);
-            var key = string.Join("|", items.Select(i => Text(i.Arg(0), defs)));
-            tabSelection.TryGetValue(key, out int sel);
-            sel = Mathf.Clamp(sel, 0, items.Count - 1);
-            var panels = new List<GameObject>();
-            for (int i = 0; i < items.Count; i++)
-            {
-                var panel = Group("TabContent", go.transform, false, 8);
-                Children(items[i].Arg(2), defs, panel.transform, seen);
-                // content may be a single component rather than an array
-                if (panel.transform.childCount == 0) Build(items[i].Arg(2), defs, panel.transform, seen);
-                panel.SetActive(i == sel);
-                panels.Add(panel);
-                int idx = i;
-                var b = MakeButton(Text(items[i].Arg(1), defs), bar.transform, idx == sel);
-                b.onClick.AddListener(() => { tabSelection[key] = idx; for (int k = 0; k < panels.Count; k++) panels[k].SetActive(k == idx); });
-            }
-        }
-
         Button MakeButton(string label, Transform parent, bool primary)
         {
             var go = NewRect("Button", parent);
-            go.AddComponent<Image>().color = primary ? new Color(0.2f, 0.45f, 0.95f) : new Color(0.85f, 0.85f, 0.88f);
+            go.AddComponent<Image>().color = primary ? Blue : new Color(0.85f, 0.85f, 0.88f);
             var btn = go.AddComponent<Button>();
             var lt = Label(label, go.transform, fontSize);
             lt.color = primary ? Color.white : Color.black; lt.alignment = TextAnchor.MiddleCenter;
@@ -236,50 +101,223 @@ namespace OpenUI
             return btn;
         }
 
-        // ponytail: a click-to-cycle button instead of a dropdown popup; swap for a real dropdown if long option lists matter.
-        void BuildSelect(Node n, Dictionary<string, Node> defs, Transform parent)
+        void Children(object v, Transform parent) { foreach (var c in Comps(v)) Build(c, parent); }
+
+        // ---- components ----
+        void Build(object ui, Transform parent)
         {
-            var opts = Items(n.Arg(1), defs)
-                .Select(o => o.Kind == NodeKind.Call ? Text(o.Arg(1) ?? o.Arg(0), defs) : Text(o, defs)).ToList();
-            var name = Text(n.Arg(0), defs);
-            if (opts.Count == 0) { Label(Text(n.Arg(2), defs), parent, fontSize).color = Color.gray; return; }
-            selectChoice.TryGetValue(name, out int cur); cur %= opts.Count;
-            formValues[name] = opts[cur];
-            var btn = MakeButton(opts[cur] + "  v", parent, false);
-            var lbl = btn.GetComponentInChildren<Text>();
-            btn.onClick.AddListener(() => { selectChoice[name] = cur = (cur + 1) % opts.Count; lbl.text = opts[cur] + "  v"; formValues[name] = opts[cur]; });
+            var b = ui as Bound;
+            if (b == null)
+            {
+                if (ui is List<object>) foreach (var c in Comps(ui)) Build(c, parent);
+                return;
+            }
+            var n = b.Node;
+            switch (n.Name)
+            {
+                case "Stack":
+                case "Card":
+                {
+                    bool card = n.Name == "Card";
+                    bool row = S(b, card ? 2 : 1) == "row";
+                    var go = Group(n.Name, parent, row, 8);
+                    if (card) { go.AddComponent<Image>().color = new Color(0.95f, 0.95f, 0.97f); go.GetComponent<HorizontalOrVerticalLayoutGroup>().padding = new RectOffset(12, 12, 12, 12); }
+                    Children(P(b, 0), go.transform);
+                    break;
+                }
+                case "CardHeader":
+                {
+                    var go = Group("CardHeader", parent, false, 0);
+                    Label(S(b, 0), go.transform, fontSize + 4, FontStyle.Bold);
+                    var sub = S(b, 1);
+                    if (sub.Length > 0) Label(sub, go.transform, fontSize - 2).color = Color.gray;
+                    break;
+                }
+                case "TextContent":
+                {
+                    var size = S(b, 1);
+                    Label(S(b, 0), parent, size.StartsWith("large") ? fontSize + 8 : size == "small" ? fontSize - 3 : fontSize, size.EndsWith("heavy") ? FontStyle.Bold : FontStyle.Normal);
+                    break;
+                }
+                case "Tag":
+                {
+                    var go = NewRect("Tag", parent);
+                    go.AddComponent<Image>().color = new Color(0.88f, 0.9f, 0.98f);
+                    var t = Label(S(b, 0), go.transform, fontSize - 3); t.alignment = TextAnchor.MiddleCenter;
+                    var le = go.AddComponent<LayoutElement>(); le.minHeight = fontSize * 1.4f; le.preferredWidth = t.preferredWidth + 16; le.flexibleWidth = 0;
+                    break;
+                }
+                case "Callout":
+                {
+                    var go = Group("Callout", parent, false, 2);
+                    var kind = S(b, 0);
+                    go.AddComponent<Image>().color = kind == "error" ? new Color(1f, 0.88f, 0.88f) : kind == "warning" ? new Color(1f, 0.95f, 0.8f) : kind == "success" ? new Color(0.87f, 0.97f, 0.88f) : new Color(0.88f, 0.93f, 1f);
+                    go.GetComponent<HorizontalOrVerticalLayoutGroup>().padding = new RectOffset(10, 10, 8, 8);
+                    Label(S(b, 1), go.transform, fontSize, FontStyle.Bold);
+                    Label(S(b, 2), go.transform, fontSize - 1);
+                    break;
+                }
+                case "Buttons":
+                {
+                    var go = Group("Buttons", parent, S(b, 1) != "column", 8);
+                    Children(P(b, 0), go.transform);
+                    break;
+                }
+                case "Button": BuildButton(b, parent); break;
+                case "Form":
+                {
+                    var go = Group("Form", parent, false, 8);
+                    Children(P(b, 2), go.transform);
+                    Build(P(b, 1), go.transform);
+                    break;
+                }
+                case "FormControl":
+                {
+                    var go = Group("FormControl", parent, false, 2);
+                    Label(S(b, 0), go.transform, fontSize - 2, FontStyle.Bold);
+                    Build(P(b, 1), go.transform);
+                    var hint = S(b, 2);
+                    if (hint.Length > 0) Label(hint, go.transform, fontSize - 3).color = Color.gray;
+                    break;
+                }
+                case "Input": BuildInput(b, parent); break;
+                case "Select": BuildSelect(b, parent); break;
+                case "Table": BuildTable(b, parent); break;
+                case "Tabs": BuildTabs(b, parent); break;
+                case "BarChart": BuildBarChart(b, parent); break;
+                default:
+                    Label("[" + n.Name + "]", parent, fontSize - 2).color = Color.red; // component not supported yet
+                    break;
+            }
         }
 
-        void BuildBarChart(Node n, Dictionary<string, Node> defs, Transform parent)
+        void BuildButton(Bound b, Transform parent)
         {
-            var labels = Items(n.Arg(0), defs).Select(l => Text(l, defs)).ToList();
+            bool primary = S(b, 2) == "primary";
+            var btn = MakeButton(S(b, 0), parent, primary);
+            var actionNode = b.Node.Arg(1);
+            if (actionNode == null) return;
+            btn.onClick.AddListener(() =>
+            {
+                if (runtime.Run(actionNode, b.Scope, Dispatch)) Rebuild();
+            });
+        }
+
+        void Dispatch(OpenUIEvent e)
+        {
+            OnEvent?.Invoke(e);
+            if (e.Type == "continue_conversation")
+            {
+                OnAssistantMessage?.Invoke(e.Message);
+                OnAction?.Invoke(e.Message, runtime.Form.ToDictionary(kv => kv.Key, kv => OpenUIRuntime.ToStr(kv.Value)));
+            }
+            else if (e.Type == "open_url") Application.OpenURL(OpenUIRuntime.ToStr(e.Params));
+        }
+
+        void BuildInput(Bound b, Transform parent)
+        {
+            var go = NewRect("Input", parent);
+            go.AddComponent<Image>().color = new Color(0.9f, 0.9f, 0.93f);
+            var field = go.AddComponent<InputField>();
+            var ph = Label(S(b, 1), go.transform, fontSize); ph.color = Color.gray; ph.fontStyle = FontStyle.Italic;
+            var tx = Label("", go.transform, fontSize);
+            foreach (var t in new[] { ph, tx }) { var r = t.rectTransform; r.anchorMin = Vector2.zero; r.anchorMax = Vector2.one; r.offsetMin = new Vector2(6, 2); r.offsetMax = new Vector2(-6, -2); }
+            field.textComponent = tx; field.placeholder = ph;
+            go.AddComponent<LayoutElement>().minHeight = fontSize * 2f;
+            var fname = S(b, 0);
+            var bound = b.Node.Arg(4);
+            bool isVar = bound != null && bound.Kind == NodeKind.StateRef;
+            var current = isVar ? runtime.GetState(bound.Name) : runtime.Form.TryGetValue(fname, out var typed) ? typed : P(b, 4);
+            if (current != null) field.SetTextWithoutNotify(OpenUIRuntime.ToStr(current));
+            runtime.Form[fname] = field.text;
+            // Typing only records the value; rebuilding on every keystroke would destroy the field being typed in.
+            field.onValueChanged.AddListener(v => { runtime.Form[fname] = v; if (isVar) runtime.State[bound.Name] = v; });
+            if (isVar) field.onEndEdit.AddListener(_ => Rebuild());
+        }
+
+        // ponytail: a click-to-cycle button instead of a dropdown popup; swap for a real dropdown if long option lists matter.
+        void BuildSelect(Bound b, Transform parent)
+        {
+            var items = Flat(P(b, 1)).Select(o => o is Bound ob ? new[] { S(ob, 0), ob.Node.Items.Count > 1 ? S(ob, 1) : S(ob, 0) } : new[] { OpenUIRuntime.ToStr(o), OpenUIRuntime.ToStr(o) }).ToList();
+            var name = S(b, 0);
+            var bound = b.Node.Arg(4);
+            bool isVar = bound != null && bound.Kind == NodeKind.StateRef;
+            if (items.Count == 0) { Label(S(b, 2), parent, fontSize).color = Color.gray; return; }
+            int cur;
+            if (isVar) { var sv = OpenUIRuntime.ToStr(runtime.GetState(bound.Name)); cur = items.FindIndex(i => i[0] == sv); }
+            else if (runtime.Form.TryGetValue(name, out var fv)) cur = items.FindIndex(i => i[0] == OpenUIRuntime.ToStr(fv));
+            else cur = selectChoice.TryGetValue(name, out var sc) ? sc : 0;
+            if (cur < 0) cur = 0;
+            runtime.Form[name] = items[cur][0];
+            var btn = MakeButton(items[cur][1] + "  v", parent, false);
+            btn.onClick.AddListener(() =>
+            {
+                int next = (cur + 1) % items.Count;
+                selectChoice[name] = next; runtime.Form[name] = items[next][0];
+                if (isVar) runtime.State[bound.Name] = items[next][0];
+                Rebuild();
+            });
+        }
+
+        void BuildTable(Bound b, Transform parent)
+        {
+            var go = NewRect("Table", parent);
+            var row = go.AddComponent<HorizontalLayoutGroup>(); row.spacing = 12; row.childForceExpandHeight = false; row.childControlWidth = row.childControlHeight = true;
+            go.AddComponent<ContentSizeFitter>().verticalFit = ContentSizeFitter.FitMode.PreferredSize;
+            foreach (var col in Comps(b, 0).Where(c => c.Node.Name == "Col"))
+            {
+                var cg = Group("Col", go.transform, false, 2);
+                Label(S(col, 0), cg.transform, fontSize, FontStyle.Bold);
+                foreach (var cell in Flat(P(col, 1))) Label(OpenUIRuntime.ToStr(cell), cg.transform, fontSize);
+            }
+        }
+
+        void BuildTabs(Bound b, Transform parent)
+        {
+            var items = Comps(b, 0).Where(i => i.Node.Name == "TabItem").ToList();
+            if (items.Count == 0) return;
+            var go = Group("Tabs", parent, false, 6);
+            var bar = Group("TabBar", go.transform, true, 4);
+            var key = string.Join("|", items.Select(i => S(i, 0)));
+            tabSelection.TryGetValue(key, out int sel);
+            sel = Mathf.Clamp(sel, 0, items.Count - 1);
+            var panels = new List<GameObject>();
+            for (int i = 0; i < items.Count; i++)
+            {
+                var panel = Group("TabContent", go.transform, false, 8);
+                Children(P(items[i], 2), panel.transform);
+                panel.SetActive(i == sel);
+                panels.Add(panel);
+                int idx = i;
+                MakeButton(S(items[i], 1), bar.transform, idx == sel).onClick.AddListener(() =>
+                {
+                    tabSelection[key] = idx;
+                    for (int k = 0; k < panels.Count; k++) panels[k].SetActive(k == idx);
+                    var buttons = bar.GetComponentsInChildren<Button>();
+                    for (int k = 0; k < buttons.Length; k++) { buttons[k].GetComponent<Image>().color = k == idx ? Blue : new Color(0.85f, 0.85f, 0.88f); buttons[k].GetComponentInChildren<Text>().color = k == idx ? Color.white : Color.black; }
+                });
+            }
+        }
+
+        void BuildBarChart(Bound b, Transform parent)
+        {
+            var labels = Flat(P(b, 0)).Select(OpenUIRuntime.ToStr).ToList();
             var series = new List<List<double>>();
             var names = new List<string>();
-            foreach (var s in Items(n.Arg(1), defs))
+            foreach (var s in Flat(P(b, 1)))
             {
-                names.Add(s.Kind == NodeKind.Call ? Text(s.Arg(0), defs) : "");
                 // Series(category, values) or a bare array of numbers
-                var vals = s.Kind == NodeKind.Call ? Items(s.Arg(1), defs) : s.Kind == NodeKind.Array ? Items(s, defs) : new List<Node>();
-                series.Add(vals.Select(v => v.Kind == NodeKind.Number ? v.Num : 0).ToList());
+                if (s is Bound sb) { names.Add(S(sb, 0)); series.Add(Flat(P(sb, 1)).Select(OpenUIRuntime.ToNum).ToList()); }
             }
             if (labels.Count == 0 || series.Count == 0) return;
             double max = Math.Max(1e-9, series.SelectMany(x => x).DefaultIfEmpty(0).Max());
-            float height = n.Arg(5) != null && Resolve(n.Arg(5), defs, new HashSet<string>())?.Kind == NodeKind.Number ? (float)Resolve(n.Arg(5), defs, new HashSet<string>()).Num : 180f;
+            var hv = P(b, 5);
+            float height = hv is double hd ? (float)hd : 180f;
+            var palette = new[] { Blue, new Color(0.95f, 0.55f, 0.15f), new Color(0.25f, 0.7f, 0.45f), new Color(0.75f, 0.3f, 0.7f) };
             var chart = NewRect("BarChart", parent);
             var row = chart.AddComponent<HorizontalLayoutGroup>();
             row.spacing = 10; row.childControlWidth = row.childControlHeight = true; row.childForceExpandHeight = true; row.childForceExpandWidth = true;
             chart.AddComponent<LayoutElement>().minHeight = height + fontSize * 2;
-            var palette = new[] { new Color(0.2f, 0.45f, 0.95f), new Color(0.95f, 0.55f, 0.15f), new Color(0.25f, 0.7f, 0.45f), new Color(0.75f, 0.3f, 0.7f) };
-            if (names.Any(x => x.Length > 0))
-            {
-                var legend = Group("Legend", parent, true, 12);
-                for (int k = 0; k < names.Count; k++)
-                {
-                    var sw = NewRect("Swatch", legend.transform); sw.AddComponent<Image>().color = palette[k % palette.Length];
-                    var sle = sw.AddComponent<LayoutElement>(); sle.minWidth = sle.preferredWidth = 12; sle.minHeight = sle.preferredHeight = 12;
-                    Label(names[k], legend.transform, fontSize - 3);
-                }
-            }
             for (int i = 0; i < labels.Count; i++)
             {
                 var col = NewRect("Group", chart.transform);
@@ -296,24 +334,15 @@ namespace OpenUI
                 }
                 var lt = Label(labels[i], col.transform, fontSize - 3); lt.alignment = TextAnchor.UpperCenter;
             }
-        }
-
-        void BuildTable(Node n, Dictionary<string, Node> defs, Transform parent)
-        {
-            var cols = Resolve(n.Arg(0), defs, new HashSet<string>());
-            if (cols == null || cols.Kind != NodeKind.Array) return;
-            var go = NewRect("Table", parent);
-            var row = go.AddComponent<HorizontalLayoutGroup>(); row.spacing = 12; row.childForceExpandHeight = false; row.childControlWidth = row.childControlHeight = true;
-            go.AddComponent<ContentSizeFitter>().verticalFit = ContentSizeFitter.FitMode.PreferredSize;
-            foreach (var cn in cols.Items)
+            if (names.Any(x => x.Length > 0))
             {
-                var col = Resolve(cn, defs, new HashSet<string>());
-                if (col == null || col.Kind != NodeKind.Call || col.Name != "Col") continue;
-                var cg = Group("Col", go.transform, false, 2);
-                Label(Text(col.Arg(0), defs), cg.transform, fontSize, FontStyle.Bold);
-                var data = Resolve(col.Arg(1), defs, new HashSet<string>());
-                if (data != null && data.Kind == NodeKind.Array)
-                    foreach (var cell in data.Items) Label(Text(cell, defs), cg.transform, fontSize);
+                var legend = Group("Legend", parent, true, 12);
+                for (int k = 0; k < names.Count; k++)
+                {
+                    var sw = NewRect("Swatch", legend.transform); sw.AddComponent<Image>().color = palette[k % palette.Length];
+                    var sle = sw.AddComponent<LayoutElement>(); sle.minWidth = sle.preferredWidth = 12; sle.minHeight = sle.preferredHeight = 12;
+                    Label(names[k], legend.transform, fontSize - 3);
+                }
             }
         }
     }

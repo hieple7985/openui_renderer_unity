@@ -13,16 +13,20 @@ namespace OpenUI
         [TextArea(8, 30)] public string sample = DefaultSample;
 
         public const string DefaultSample =
-@"root = Stack([title, card, tabs, chart, form])
+@"root = Stack([title, card, tabs, chart, filter, summary, tags, form])
+$days = ""7""
 title = TextContent(""Q4 report"", ""large-heavy"")
 card = Card([CardHeader(""Summary"", ""Quarter over quarter""), TextContent(""Revenue is up 18% on last quarter."", ""default""), table])
 table = Table([Col(""Region"", [""EMEA"", ""APAC"", ""AMER""]), Col(""Revenue"", [""1.2M"", ""0.9M"", ""2.4M""])])
 tabs = Tabs([TabItem(""a"", ""Overview"", [TextContent(""Everything is on track."", ""default"")]), TabItem(""b"", ""Risks"", [TextContent(""APAC churn is rising."", ""default"")])])
 chart = BarChart([""Q1"", ""Q2"", ""Q3""], [Series(""Sales"", [4, 7, 9]), Series(""Costs"", [3, 4, 5])], ""grouped"")
-form = Form(""ask"", actions, [FormControl(""Region"", Select(""region"", [""EMEA"", ""APAC"", ""AMER""], ""Pick one"")), FormControl(""Question"", Input(""q"", ""Ask a follow-up"", ""text""))])
+filter = FormControl(""Date range"", Select(""days"", [SelectItem(""7"", ""7 days""), SelectItem(""30"", ""30 days"")], null, null, $days))
+summary = TextContent(""Showing last "" + $days + "" days, total sales "" + @Sum([4, 7, 9]) * ($days == ""30"" ? 4 : 1))
+tags = Stack(@Each([""on track"", ""APAC risk""], ""t"", Tag(t)), ""row"")
+form = Form(""ask"", actions, [FormControl(""Question"", Input(""q"", ""Ask a follow-up"", ""text""))])
 actions = Buttons([go, reset], ""row"")
-go = Button(""Ask"", @ToAssistant(""Tell me more""), ""primary"")
-reset = Button(""Reset"", @ToAssistant(""Start over""), ""secondary"")
+go = Button(""Ask"", @ToAssistant(""Tell me more"", {range: $days}), ""primary"")
+reset = Button(""Reset"", Action([@Reset($days), @ToAssistant(""Start over"")]), ""secondary"")
 ";
 
         void Start()
@@ -52,12 +56,16 @@ reset = Button(""Reset"", @ToAssistant(""Start over""), ""secondary"")
             var v = content.AddComponent<VerticalLayoutGroup>(); v.childControlWidth = v.childControlHeight = true; v.childForceExpandHeight = false;
             content.AddComponent<ContentSizeFitter>().verticalFit = ContentSizeFitter.FitMode.PreferredSize;
 
+            panel.AddComponent<RectMask2D>();
+            var scroll = panel.AddComponent<ScrollRect>();
+            scroll.content = crt; scroll.viewport = rt; scroll.horizontal = false; scroll.scrollSensitivity = 30;
+
             var holder = new GameObject("Renderer", typeof(RectTransform));
             holder.transform.SetParent(content.transform, false);
             var hv = holder.AddComponent<VerticalLayoutGroup>(); hv.childControlWidth = hv.childControlHeight = true; hv.childForceExpandHeight = false;
             holder.AddComponent<ContentSizeFitter>().verticalFit = ContentSizeFitter.FitMode.PreferredSize;
             var renderer = holder.AddComponent<OpenUIRenderer>();
-            renderer.OnAction += (m, v) => Debug.Log("[OpenUI] " + m + " " + string.Join(", ", System.Linq.Enumerable.Select(v, kv => kv.Key + "=" + kv.Value)));
+            renderer.OnEvent += e => Debug.Log("[OpenUI] " + e.Type + " " + e.Message + " form={" + string.Join(", ", System.Linq.Enumerable.Select(e.FormState, kv => kv.Key + "=" + kv.Value)) + "}");
             StartCoroutine(Stream(renderer));
         }
 

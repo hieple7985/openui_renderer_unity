@@ -1,2 +1,2 @@
 <Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><OutputType>Exe</OutputType><RollForward>Major</RollForward><TargetFramework>net8.0</TargetFramework><EnableDefaultCompileItems>false</EnableDefaultCompileItems></PropertyGroup>
-<ItemGroup><Compile Include="Program.cs"/><Compile Include="../../Packages/com.openui.renderer/Runtime/Parser/OpenUILang.cs"/></ItemGroup></Project>
+<ItemGroup><Compile Include="Program.cs"/><Compile Include="../../Packages/com.openui.renderer/Runtime/Parser/*.cs"/></ItemGroup></Project>
