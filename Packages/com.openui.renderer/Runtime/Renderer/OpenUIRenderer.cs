@@ -17,6 +17,11 @@ namespace OpenUI
         public int fontSize = 16;
         /// <summary>Raised for @ToAssistant("...") button actions.</summary>
         public event Action<string> OnAssistantMessage;
+        /// <summary>Same click as OnAssistantMessage, plus the current value of every Input and Select by field name.</summary>
+        public event Action<string, IReadOnlyDictionary<string, string>> OnAction;
+
+        // ponytail: one flat value store for all forms (field names are assumed unique); also keeps typed text across streaming rebuilds.
+        readonly Dictionary<string, string> formValues = new Dictionary<string, string>();
 
         string lastText;
         readonly Dictionary<string, int> tabSelection = new Dictionary<string, int>(); // survives rebuilds while streaming
@@ -127,7 +132,11 @@ namespace OpenUI
                     if (action != null && action.Kind == NodeKind.Call && action.Name == "@ToAssistant")
                     {
                         var msg = Text(action.Arg(0), defs);
-                        btn.onClick.AddListener(() => OnAssistantMessage?.Invoke(msg));
+                        btn.onClick.AddListener(() =>
+                        {
+                            OnAssistantMessage?.Invoke(msg);
+                            OnAction?.Invoke(msg, new Dictionary<string, string>(formValues));
+                        });
                     }
                     break;
                 }
@@ -154,6 +163,9 @@ namespace OpenUI
                     var tx = Label("", go.transform, fontSize);
                     foreach (var t in new[] { ph, tx }) { var r = t.rectTransform; r.anchorMin = Vector2.zero; r.anchorMax = Vector2.one; r.offsetMin = new Vector2(6, 2); r.offsetMax = new Vector2(-6, -2); }
                     field.textComponent = tx; field.placeholder = ph;
+                    var fname = Text(n.Arg(0), defs);
+                    if (formValues.TryGetValue(fname, out var typed)) field.text = typed;
+                    field.onValueChanged.AddListener(v => formValues[fname] = v);
                     go.AddComponent<LayoutElement>().minHeight = fontSize * 2f;
                     break;
                 }
@@ -224,9 +236,10 @@ namespace OpenUI
             var name = Text(n.Arg(0), defs);
             if (opts.Count == 0) { Label(Text(n.Arg(2), defs), parent, fontSize).color = Color.gray; return; }
             selectChoice.TryGetValue(name, out int cur); cur %= opts.Count;
+            formValues[name] = opts[cur];
             var btn = MakeButton(opts[cur] + "  v", parent, false);
             var lbl = btn.GetComponentInChildren<Text>();
-            btn.onClick.AddListener(() => { selectChoice[name] = cur = (cur + 1) % opts.Count; lbl.text = opts[cur] + "  v"; });
+            btn.onClick.AddListener(() => { selectChoice[name] = cur = (cur + 1) % opts.Count; lbl.text = opts[cur] + "  v"; formValues[name] = opts[cur]; });
         }
 
         void BuildBarChart(Node n, Dictionary<string, Node> defs, Transform parent)

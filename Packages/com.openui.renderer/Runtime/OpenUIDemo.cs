@@ -57,7 +57,7 @@ reset = Button(""Reset"", @ToAssistant(""Start over""), ""secondary"")
             var hv = holder.AddComponent<VerticalLayoutGroup>(); hv.childControlWidth = hv.childControlHeight = true; hv.childForceExpandHeight = false;
             holder.AddComponent<ContentSizeFitter>().verticalFit = ContentSizeFitter.FitMode.PreferredSize;
             var renderer = holder.AddComponent<OpenUIRenderer>();
-            renderer.OnAssistantMessage += m => Debug.Log("[OpenUI] assistant message: " + m);
+            renderer.OnAction += (m, v) => Debug.Log("[OpenUI] " + m + " " + string.Join(", ", System.Linq.Enumerable.Select(v, kv => kv.Key + "=" + kv.Value)));
             StartCoroutine(Stream(renderer));
         }
 

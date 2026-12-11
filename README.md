@@ -15,7 +15,7 @@ https://github.com/hieple7985/openui_renderer_unity.git?path=/Packages/com.openu
 
 ```csharp
 var r = gameObject.AddComponent<OpenUI.OpenUIRenderer>(); // under a Canvas
-r.OnAssistantMessage += msg => Debug.Log(msg);            // @ToAssistant("...") buttons
+r.OnAction += (msg, form) => Debug.Log(msg);              // @ToAssistant("...") buttons + current Input/Select values
 r.SetText(textReceivedSoFar);                             // call on every streamed chunk
 ```
 
@@ -32,4 +32,5 @@ Add `OpenUI.OpenUIDemo` to an empty GameObject in any scene and press Play. It b
 - Parser: all expression types, forward references, streaming-safe. Check: `dotnet run --project tests/ParserCheck`.
 - Components: Stack, Card, TextContent, Button, Buttons, Form, FormControl, Input, Select (click to cycle), Tabs/TabItem, Table/Col, BarChart/Series. Others render as a red `[Name]` placeholder.
 - Verified: the package compiles in Unity 6000.3 and the sample builds all its components in a headless Editor run. Not yet verified by eye in Play mode.
-- Not yet: form values passed to actions, `@Run`/`@Set` actions, more chart types.
+- Form values: `OnAction(message, values)` carries every Input and Select value by field name; typed text survives streaming rebuilds.
+- Not yet: `@Run`/`@Set` actions, more chart types.
