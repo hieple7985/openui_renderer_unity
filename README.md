@@ -23,7 +23,7 @@ r.SetText(textReceivedSoFar);                             // call on every strea
 
 ## Status (v0.1)
 
-- Parser: all expression types, forward references, streaming-safe. Check: `dotnet run --project Packages/com.openui.renderer/Tests~/ParserCheck`.
+- Parser: all expression types, forward references, streaming-safe. Check: `dotnet run --project tests/ParserCheck`.
 - Components: Stack, Card, TextContent, Button, Buttons, Form, FormControl, Input, Table/Col. Others render as a red `[Name]` placeholder.
 - Not yet: Select, Tabs, BarChart, form state passed to actions, `@Run`/`@Set` actions, sample scene.
 - The renderer compiles against Unity 6000.3 uGUI but has not been run in the Editor yet.
