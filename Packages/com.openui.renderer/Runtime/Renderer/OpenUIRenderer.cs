@@ -148,7 +148,7 @@ namespace OpenUI
                 case "Input":
                 {
                     var go = NewRect("Input", parent);
-                    go.AddComponent<Image>().color = Color.white;
+                    go.AddComponent<Image>().color = new Color(0.9f, 0.9f, 0.93f);
                     var field = go.AddComponent<InputField>();
                     var ph = Label(Text(n.Arg(1), defs), go.transform, fontSize); ph.color = Color.gray; ph.fontStyle = FontStyle.Italic;
                     var tx = Label("", go.transform, fontSize);

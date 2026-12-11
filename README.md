@@ -25,6 +25,8 @@ r.SetText(textReceivedSoFar);                             // call on every strea
 
 Add `OpenUI.OpenUIDemo` to an empty GameObject in any scene and press Play. It builds a Canvas and streams a sample answer (table, tabs, bar chart, form, buttons) into the renderer; button clicks are logged to the Console.
 
+![sample](docs/sample.png)
+
 ## Status (v0.1)
 
 - Parser: all expression types, forward references, streaming-safe. Check: `dotnet run --project tests/ParserCheck`.
