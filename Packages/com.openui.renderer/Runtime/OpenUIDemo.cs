@@ -15,7 +15,7 @@ namespace OpenUI
         public const string DefaultSample =
 @"root = Stack([title, card, tabs, chart, form])
 title = TextContent(""Q4 report"", ""large-heavy"")
-card = Card([TextContent(""Revenue is up 18% on last quarter."", ""default""), table])
+card = Card([CardHeader(""Summary"", ""Quarter over quarter""), TextContent(""Revenue is up 18% on last quarter."", ""default""), table])
 table = Table([Col(""Region"", [""EMEA"", ""APAC"", ""AMER""]), Col(""Revenue"", [""1.2M"", ""0.9M"", ""2.4M""])])
 tabs = Tabs([TabItem(""a"", ""Overview"", [TextContent(""Everything is on track."", ""default"")]), TabItem(""b"", ""Risks"", [TextContent(""APAC churn is rising."", ""default"")])])
 chart = BarChart([""Q1"", ""Q2"", ""Q3""], [Series(""Sales"", [4, 7, 9]), Series(""Costs"", [3, 4, 5])], ""grouped"")

@@ -172,6 +172,14 @@ namespace OpenUI
                 case "Table":
                     BuildTable(n, defs, parent);
                     break;
+                case "CardHeader":
+                {
+                    var go = Group("CardHeader", parent, false, 0);
+                    Label(Text(n.Arg(0), defs), go.transform, fontSize + 4, FontStyle.Bold);
+                    var sub = Text(n.Arg(1), defs);
+                    if (sub.Length > 0) Label(sub, go.transform, fontSize - 2).color = Color.gray;
+                    break;
+                }
                 case "Tabs":
                     BuildTabs(n, defs, parent, seen);
                     break;
@@ -246,8 +254,10 @@ namespace OpenUI
         {
             var labels = Items(n.Arg(0), defs).Select(l => Text(l, defs)).ToList();
             var series = new List<List<double>>();
+            var names = new List<string>();
             foreach (var s in Items(n.Arg(1), defs))
             {
+                names.Add(s.Kind == NodeKind.Call ? Text(s.Arg(0), defs) : "");
                 // Series(category, values) or a bare array of numbers
                 var vals = s.Kind == NodeKind.Call ? Items(s.Arg(1), defs) : s.Kind == NodeKind.Array ? Items(s, defs) : new List<Node>();
                 series.Add(vals.Select(v => v.Kind == NodeKind.Number ? v.Num : 0).ToList());
@@ -260,6 +270,16 @@ namespace OpenUI
             row.spacing = 10; row.childControlWidth = row.childControlHeight = true; row.childForceExpandHeight = true; row.childForceExpandWidth = true;
             chart.AddComponent<LayoutElement>().minHeight = height + fontSize * 2;
             var palette = new[] { new Color(0.2f, 0.45f, 0.95f), new Color(0.95f, 0.55f, 0.15f), new Color(0.25f, 0.7f, 0.45f), new Color(0.75f, 0.3f, 0.7f) };
+            if (names.Any(x => x.Length > 0))
+            {
+                var legend = Group("Legend", parent, true, 12);
+                for (int k = 0; k < names.Count; k++)
+                {
+                    var sw = NewRect("Swatch", legend.transform); sw.AddComponent<Image>().color = palette[k % palette.Length];
+                    var sle = sw.AddComponent<LayoutElement>(); sle.minWidth = sle.preferredWidth = 12; sle.minHeight = sle.preferredHeight = 12;
+                    Label(names[k], legend.transform, fontSize - 3);
+                }
+            }
             for (int i = 0; i < labels.Count; i++)
             {
                 var col = NewRect("Group", chart.transform);
