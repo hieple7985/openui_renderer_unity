@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using UnityEngine;
 using UnityEngine.Events;
 using UnityEngine.UI;
@@ -18,12 +19,14 @@ namespace OpenUI
         public event Action<string> OnAssistantMessage;
 
         string lastText;
+        readonly Dictionary<string, int> tabSelection = new Dictionary<string, int>(); // survives rebuilds while streaming
+        readonly Dictionary<string, int> selectChoice = new Dictionary<string, int>();
 
         public void SetText(string text)
         {
             if (text == lastText) return;
             lastText = text;
-            for (int i = transform.childCount - 1; i >= 0; i--) Destroy(transform.GetChild(i).gameObject);
+            for (int i = transform.childCount - 1; i >= 0; i--) { var child = transform.GetChild(i).gameObject; if (Application.isPlaying) Destroy(child); else DestroyImmediate(child); }
             var defs = OpenUILang.Parse(text, out var root);
             if (root == null) return;
             Build(defs[root], defs, transform, new HashSet<string> { root });
@@ -157,9 +160,108 @@ namespace OpenUI
                 case "Table":
                     BuildTable(n, defs, parent);
                     break;
+                case "Tabs":
+                    BuildTabs(n, defs, parent, seen);
+                    break;
+                case "Select":
+                    BuildSelect(n, defs, parent);
+                    break;
+                case "BarChart":
+                    BuildBarChart(n, defs, parent);
+                    break;
                 default:
                     Label("[" + n.Name + "]", parent, fontSize - 2).color = Color.red; // component not supported yet
                     break;
+            }
+        }
+
+        List<Node> Items(Node n, Dictionary<string, Node> defs)
+        {
+            var a = Resolve(n, defs, new HashSet<string>());
+            return a != null && a.Kind == NodeKind.Array ? a.Items.Select(i => Resolve(i, defs, new HashSet<string>())).Where(i => i != null).ToList() : new List<Node>();
+        }
+
+        void BuildTabs(Node n, Dictionary<string, Node> defs, Transform parent, HashSet<string> seen)
+        {
+            var items = Items(n.Arg(0), defs).Where(i => i.Kind == NodeKind.Call && i.Name == "TabItem").ToList();
+            if (items.Count == 0) return;
+            var go = Group("Tabs", parent, false, 6);
+            var bar = Group("TabBar", go.transform, true, 4);
+            var key = string.Join("|", items.Select(i => Text(i.Arg(0), defs)));
+            tabSelection.TryGetValue(key, out int sel);
+            sel = Mathf.Clamp(sel, 0, items.Count - 1);
+            var panels = new List<GameObject>();
+            for (int i = 0; i < items.Count; i++)
+            {
+                var panel = Group("TabContent", go.transform, false, 8);
+                Children(items[i].Arg(2), defs, panel.transform, seen);
+                // content may be a single component rather than an array
+                if (panel.transform.childCount == 0) Build(items[i].Arg(2), defs, panel.transform, seen);
+                panel.SetActive(i == sel);
+                panels.Add(panel);
+                int idx = i;
+                var b = MakeButton(Text(items[i].Arg(1), defs), bar.transform, idx == sel);
+                b.onClick.AddListener(() => { tabSelection[key] = idx; for (int k = 0; k < panels.Count; k++) panels[k].SetActive(k == idx); });
+            }
+        }
+
+        Button MakeButton(string label, Transform parent, bool primary)
+        {
+            var go = NewRect("Button", parent);
+            go.AddComponent<Image>().color = primary ? new Color(0.2f, 0.45f, 0.95f) : new Color(0.85f, 0.85f, 0.88f);
+            var btn = go.AddComponent<Button>();
+            var lt = Label(label, go.transform, fontSize);
+            lt.color = primary ? Color.white : Color.black; lt.alignment = TextAnchor.MiddleCenter;
+            var le = go.AddComponent<LayoutElement>(); le.minHeight = fontSize * 2f; le.preferredWidth = Mathf.Max(80, lt.preferredWidth + 24);
+            return btn;
+        }
+
+        // ponytail: a click-to-cycle button instead of a dropdown popup; swap for a real dropdown if long option lists matter.
+        void BuildSelect(Node n, Dictionary<string, Node> defs, Transform parent)
+        {
+            var opts = Items(n.Arg(1), defs)
+                .Select(o => o.Kind == NodeKind.Call ? Text(o.Arg(1) ?? o.Arg(0), defs) : Text(o, defs)).ToList();
+            var name = Text(n.Arg(0), defs);
+            if (opts.Count == 0) { Label(Text(n.Arg(2), defs), parent, fontSize).color = Color.gray; return; }
+            selectChoice.TryGetValue(name, out int cur); cur %= opts.Count;
+            var btn = MakeButton(opts[cur] + "  v", parent, false);
+            var lbl = btn.GetComponentInChildren<Text>();
+            btn.onClick.AddListener(() => { selectChoice[name] = cur = (cur + 1) % opts.Count; lbl.text = opts[cur] + "  v"; });
+        }
+
+        void BuildBarChart(Node n, Dictionary<string, Node> defs, Transform parent)
+        {
+            var labels = Items(n.Arg(0), defs).Select(l => Text(l, defs)).ToList();
+            var series = new List<List<double>>();
+            foreach (var s in Items(n.Arg(1), defs))
+            {
+                // Series(category, values) or a bare array of numbers
+                var vals = s.Kind == NodeKind.Call ? Items(s.Arg(1), defs) : s.Kind == NodeKind.Array ? Items(s, defs) : new List<Node>();
+                series.Add(vals.Select(v => v.Kind == NodeKind.Number ? v.Num : 0).ToList());
+            }
+            if (labels.Count == 0 || series.Count == 0) return;
+            double max = Math.Max(1e-9, series.SelectMany(x => x).DefaultIfEmpty(0).Max());
+            float height = n.Arg(5) != null && Resolve(n.Arg(5), defs, new HashSet<string>())?.Kind == NodeKind.Number ? (float)Resolve(n.Arg(5), defs, new HashSet<string>()).Num : 180f;
+            var chart = NewRect("BarChart", parent);
+            var row = chart.AddComponent<HorizontalLayoutGroup>();
+            row.spacing = 10; row.childControlWidth = row.childControlHeight = true; row.childForceExpandHeight = true; row.childForceExpandWidth = true;
+            chart.AddComponent<LayoutElement>().minHeight = height + fontSize * 2;
+            var palette = new[] { new Color(0.2f, 0.45f, 0.95f), new Color(0.95f, 0.55f, 0.15f), new Color(0.25f, 0.7f, 0.45f), new Color(0.75f, 0.3f, 0.7f) };
+            for (int i = 0; i < labels.Count; i++)
+            {
+                var col = NewRect("Group", chart.transform);
+                var v = col.AddComponent<VerticalLayoutGroup>(); v.childControlWidth = v.childControlHeight = true; v.childForceExpandHeight = false; v.childForceExpandWidth = true;
+                var bars = NewRect("Bars", col.transform);
+                var h = bars.AddComponent<HorizontalLayoutGroup>(); h.childAlignment = TextAnchor.LowerCenter; h.spacing = 2; h.childControlWidth = h.childControlHeight = false; h.childForceExpandWidth = false; h.childForceExpandHeight = false;
+                bars.AddComponent<LayoutElement>().minHeight = height;
+                for (int k = 0; k < series.Count; k++)
+                {
+                    double val = i < series[k].Count ? series[k][i] : 0;
+                    var bar = NewRect("Bar", bars.transform);
+                    bar.AddComponent<Image>().color = palette[k % palette.Length];
+                    bar.GetComponent<RectTransform>().sizeDelta = new Vector2(24, Mathf.Max(1f, (float)(val / max) * height));
+                }
+                var lt = Label(labels[i], col.transform, fontSize - 3); lt.alignment = TextAnchor.UpperCenter;
             }
         }
 

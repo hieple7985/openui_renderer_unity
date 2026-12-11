@@ -21,9 +21,13 @@ r.SetText(textReceivedSoFar);                             // call on every strea
 
 `SetText` takes the full text so far. Statements still open (unclosed bracket or string) are skipped until they complete.
 
+## Try it
+
+Add `OpenUI.OpenUIDemo` to an empty GameObject in any scene and press Play. It builds a Canvas and streams a sample answer (table, tabs, bar chart, form, buttons) into the renderer; button clicks are logged to the Console.
+
 ## Status (v0.1)
 
-- Parser: all expression types, forward references, streaming-safe. Check: `dotnet run --project tests/ParserCheck`.
-- Components: Stack, Card, TextContent, Button, Buttons, Form, FormControl, Input, Table/Col. Others render as a red `[Name]` placeholder.
-- Not yet: Select, Tabs, BarChart, form state passed to actions, `@Run`/`@Set` actions, sample scene.
-- The renderer compiles against Unity 6000.3 uGUI but has not been run in the Editor yet.
+- Parser: all expression types, forward references, streaming-safe. Check: \`dotnet run --project tests/ParserCheck\`.
+- Components: Stack, Card, TextContent, Button, Buttons, Form, FormControl, Input, Select (click to cycle), Tabs/TabItem, Table/Col, BarChart/Series. Others render as a red \`[Name]\` placeholder.
+- Verified: the package compiles in Unity 6000.3 and the sample builds all its components in a headless Editor run. Not yet verified by eye in Play mode.
+- Not yet: form values passed to actions, \`@Run\`/\`@Set\` actions, more chart types.
