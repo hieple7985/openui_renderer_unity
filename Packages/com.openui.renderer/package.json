@@ -1,0 +1,15 @@
+{
+  "name": "com.openui.renderer",
+  "displayName": "OpenUI Renderer for Unity",
+  "version": "0.1.0",
+  "unity": "2022.3",
+  "description": "Streaming OpenUI Lang parser and uGUI renderer for Unity.",
+  "dependencies": {
+    "com.unity.ugui": "1.0.0"
+  },
+  "keywords": [
+    "openui",
+    "genui",
+    "ugui"
+  ]
+}

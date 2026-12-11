@@ -1,0 +1,8 @@
+{
+  "name": "OpenUI.Runtime",
+  "rootNamespace": "OpenUI",
+  "references": [
+    "UnityEngine.UI"
+  ],
+  "autoReferenced": true
+}
