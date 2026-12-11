@@ -37,12 +37,20 @@ reset = Button(""Reset"", Action([@Reset($days), @ToAssistant(""Start over"")]),
             canvasGo.GetComponent<CanvasScaler>().uiScaleMode = CanvasScaler.ScaleMode.ScaleWithScreenSize;
             canvasGo.GetComponent<CanvasScaler>().referenceResolution = new Vector2(1280, 720);
 
-            if (FindObjectOfType<EventSystem>() == null)
+#if UNITY_2023_1_OR_NEWER
+            bool hasEventSystem = FindFirstObjectByType<EventSystem>() != null;
+#else
+            bool hasEventSystem = FindObjectOfType<EventSystem>() != null;
+#endif
+            if (!hasEventSystem)
             {
                 var es = new GameObject("EventSystem", typeof(EventSystem));
-                // The new Input System needs its own module; resolve it by name so this package has no hard dependency on it.
-                var type = Type.GetType("UnityEngine.InputSystem.UI.InputSystemUIInputModule, Unity.InputSystem");
-                es.AddComponent(type ?? typeof(StandaloneInputModule));
+#if ENABLE_INPUT_SYSTEM && !ENABLE_LEGACY_INPUT_MANAGER
+                // Input System only: StandaloneInputModule would throw every frame. Resolved by name so the package has no hard dependency on it.
+                es.AddComponent(Type.GetType("UnityEngine.InputSystem.UI.InputSystemUIInputModule, Unity.InputSystem"));
+#else
+                es.AddComponent<StandaloneInputModule>();
+#endif
             }
 
             var panel = new GameObject("Panel", typeof(RectTransform), typeof(Image));
@@ -72,11 +80,12 @@ reset = Button(""Reset"", Action([@Reset($days), @ToAssistant(""Start over"")]),
 
         IEnumerator Stream(OpenUIRenderer r)
         {
+            var text = sample ?? "";
             int n = 0;
-            while (n < sample.Length)
+            while (n < text.Length)
             {
-                n = Mathf.Min(sample.Length, n + Mathf.Max(1, Mathf.RoundToInt(charsPerSecond * 0.05f)));
-                r.SetText(sample.Substring(0, n));
+                n = Mathf.Min(text.Length, n + Mathf.Max(1, Mathf.RoundToInt(charsPerSecond * 0.05f)));
+                r.SetText(text.Substring(0, n), n == text.Length);
                 yield return new WaitForSeconds(0.05f);
             }
         }

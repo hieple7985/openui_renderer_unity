@@ -34,22 +34,54 @@ namespace OpenUI
 
         static readonly Color Blue = new Color(0.2f, 0.45f, 0.95f);
 
-        public void SetText(string text)
+        /// <param name="complete">Pass true with the final chunk so a last line without a newline is accepted.</param>
+        public void SetText(string text, bool complete = false)
         {
-            if (text == lastText) return;
-            lastText = text;
-            runtime.Load(OpenUILang.Parse(text, out rootId));
+            text = text ?? "";
+            var key = complete ? text + "\u0001" : text;
+            if (key == lastText) return;
+            lastText = key;
+            runtime.Load(OpenUILang.Parse(text, out rootId, complete));
             Rebuild();
+        }
+
+        float rebuildAt = -1;
+        int buildDepth, tabCounter;
+        readonly HashSet<string> touchedFields = new HashSet<string>();
+
+        /// <summary>Rebuilds at the end of the frame, so a click that triggered it is not destroyed mid-dispatch. delay lets a pointer-up land first.</summary>
+        void RequestRebuild(float delay = 0f)
+        {
+            if (!Application.isPlaying) { Rebuild(); return; }
+            rebuildAt = Time.unscaledTime + delay;
+        }
+
+        void LateUpdate()
+        {
+            if (rebuildAt >= 0 && Time.unscaledTime >= rebuildAt) { rebuildAt = -1; Rebuild(); }
         }
 
         void Rebuild()
         {
-            for (int i = transform.childCount - 1; i >= 0; i--) { var child = transform.GetChild(i).gameObject; if (Application.isPlaying) Destroy(child); else DestroyImmediate(child); }
-            if (rootId == null) return;
-            Build(runtime.Eval(runtime.Defs[rootId], null), transform);
+            rebuildAt = -1;
+            object root = null;
+            if (rootId != null && runtime.Defs.TryGetValue(rootId, out var def))
+            {
+                try { root = runtime.Eval(def, null); }
+                catch (Exception e) { Debug.LogException(e); return; } // keep the previous UI instead of blanking it
+            }
+            for (int i = transform.childCount - 1; i >= 0; i--)
+            {
+                var child = transform.GetChild(i).gameObject;
+                if (Application.isPlaying) { child.SetActive(false); Destroy(child); } else DestroyImmediate(child);
+            }
+            tabCounter = 0; buildDepth = 0; touchedFields.Clear();
+            try { Build(root, transform); }
+            catch (Exception e) { Debug.LogException(e); }
+            foreach (var k in runtime.Form.Keys.Where(k => !touchedFields.Contains(k)).ToList()) runtime.Form.Remove(k); // fields that are no longer on screen
         }
 
-        Font Font => font != null ? font : Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
+        Font Font => font != null ? font : Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf") ?? Resources.GetBuiltinResource<Font>("Arial.ttf");
 
         // ---- prop access ----
         object P(Bound b, int i) => runtime.Eval(b.Node.Arg(i), b.Scope);
@@ -106,6 +138,12 @@ namespace OpenUI
         // ---- components ----
         void Build(object ui, Transform parent)
         {
+            if (++buildDepth > 64) { buildDepth--; return; } // a component that contains itself would otherwise overflow the stack
+            try { BuildInner(ui, parent); } finally { buildDepth--; }
+        }
+
+        void BuildInner(object ui, Transform parent)
+        {
             var b = ui as Bound;
             if (b == null)
             {
@@ -136,7 +174,7 @@ namespace OpenUI
                 case "TextContent":
                 {
                     var size = S(b, 1);
-                    Label(S(b, 0), parent, size.StartsWith("large") ? fontSize + 8 : size == "small" ? fontSize - 3 : fontSize, size.EndsWith("heavy") ? FontStyle.Bold : FontStyle.Normal);
+                    Label(S(b, 0), parent, size.StartsWith("large") ? fontSize + 8 : size.StartsWith("small") ? fontSize - 3 : fontSize, size.EndsWith("heavy") ? FontStyle.Bold : FontStyle.Normal);
                     break;
                 }
                 case "Tag":
@@ -200,7 +238,7 @@ namespace OpenUI
             if (actionNode == null) return;
             btn.onClick.AddListener(() =>
             {
-                if (runtime.Run(actionNode, b.Scope, Dispatch)) Rebuild();
+                if (runtime.Run(actionNode, b.Scope, Dispatch)) RequestRebuild();
             });
         }
 
@@ -212,7 +250,13 @@ namespace OpenUI
                 OnAssistantMessage?.Invoke(e.Message);
                 OnAction?.Invoke(e.Message, runtime.Form.ToDictionary(kv => kv.Key, kv => OpenUIRuntime.ToStr(kv.Value)));
             }
-            else if (e.Type == "open_url") Application.OpenURL(OpenUIRuntime.ToStr(e.Params));
+            else if (e.Type == "open_url")
+            {
+                // The URL text comes from the model, so only web links are opened; the host can handle other schemes through OnEvent.
+                var url = OpenUIRuntime.ToStr(e.Params);
+                if (Uri.TryCreate(url, UriKind.Absolute, out var uri) && (uri.Scheme == Uri.UriSchemeHttp || uri.Scheme == Uri.UriSchemeHttps)) Application.OpenURL(url);
+                else Debug.LogWarning("[OpenUI] blocked non-http(s) URL: " + url);
+            }
         }
 
         void BuildInput(Bound b, Transform parent)
@@ -226,6 +270,7 @@ namespace OpenUI
             field.textComponent = tx; field.placeholder = ph;
             go.AddComponent<LayoutElement>().minHeight = fontSize * 2f;
             var fname = S(b, 0);
+            touchedFields.Add(fname);
             var bound = b.Node.Arg(4);
             bool isVar = bound != null && bound.Kind == NodeKind.StateRef;
             var current = isVar ? runtime.GetState(bound.Name) : runtime.Form.TryGetValue(fname, out var typed) ? typed : P(b, 4);
@@ -233,7 +278,8 @@ namespace OpenUI
             runtime.Form[fname] = field.text;
             // Typing only records the value; rebuilding on every keystroke would destroy the field being typed in.
             field.onValueChanged.AddListener(v => { runtime.Form[fname] = v; if (isVar) runtime.State[bound.Name] = v; });
-            if (isVar) field.onEndEdit.AddListener(_ => Rebuild());
+            // Delayed so a click on a button that took the focus away is not destroyed before its pointer-up.
+            if (isVar) field.onEndEdit.AddListener(_ => RequestRebuild(0.25f));
         }
 
         // ponytail: a click-to-cycle button instead of a dropdown popup; swap for a real dropdown if long option lists matter.
@@ -241,6 +287,7 @@ namespace OpenUI
         {
             var items = Flat(P(b, 1)).Select(o => o is Bound ob ? new[] { S(ob, 0), ob.Node.Items.Count > 1 ? S(ob, 1) : S(ob, 0) } : new[] { OpenUIRuntime.ToStr(o), OpenUIRuntime.ToStr(o) }).ToList();
             var name = S(b, 0);
+            touchedFields.Add(name);
             var bound = b.Node.Arg(4);
             bool isVar = bound != null && bound.Kind == NodeKind.StateRef;
             if (items.Count == 0) { Label(S(b, 2), parent, fontSize).color = Color.gray; return; }
@@ -256,7 +303,7 @@ namespace OpenUI
                 int next = (cur + 1) % items.Count;
                 selectChoice[name] = next; runtime.Form[name] = items[next][0];
                 if (isVar) runtime.State[bound.Name] = items[next][0];
-                Rebuild();
+                RequestRebuild();
             });
         }
 
@@ -279,7 +326,7 @@ namespace OpenUI
             if (items.Count == 0) return;
             var go = Group("Tabs", parent, false, 6);
             var bar = Group("TabBar", go.transform, true, 4);
-            var key = string.Join("|", items.Select(i => S(i, 0)));
+            var key = "tabs#" + tabCounter++; // by position, so the selection survives new tabs streaming in
             tabSelection.TryGetValue(key, out int sel);
             sel = Mathf.Clamp(sel, 0, items.Count - 1);
             var panels = new List<GameObject>();
@@ -299,6 +346,9 @@ namespace OpenUI
                 });
             }
         }
+
+        // Negative and non-finite values are drawn as 0 because the charts have no axis below zero.
+        static List<double> Numbers(object v) => Flat(v).Select(OpenUIRuntime.ToNum).Select(d => double.IsNaN(d) || double.IsInfinity(d) || d < 0 ? 0 : d).ToList();
 
         // Draws one polyline per series; points are normalized to the chart rect.
         sealed class LineGraphic : MaskableGraphic
@@ -330,7 +380,8 @@ namespace OpenUI
             var labels = Flat(P(b, 0)).Select(OpenUIRuntime.ToStr).ToList();
             var series = new List<List<double>>(); var names = new List<string>();
             foreach (var s in Flat(P(b, 1)))
-                if (s is Bound sb) { names.Add(S(sb, 0)); series.Add(Flat(P(sb, 1)).Select(OpenUIRuntime.ToNum).ToList()); }
+                if (s is Bound sb) { names.Add(S(sb, 0)); series.Add(Numbers(P(sb, 1))); }
+                else if (s is List<object> arr) { names.Add(""); series.Add(Numbers(arr)); }
             if (labels.Count == 0 || series.Count == 0) return;
             double max = Math.Max(1e-9, series.SelectMany(x => x).DefaultIfEmpty(0).Max());
             var palette = new[] { Blue, new Color(0.95f, 0.55f, 0.15f), new Color(0.25f, 0.7f, 0.45f), new Color(0.75f, 0.3f, 0.7f) };
@@ -363,8 +414,11 @@ namespace OpenUI
             foreach (var s in Flat(P(b, 1)))
             {
                 // Series(category, values) or a bare array of numbers
-                if (s is Bound sb) { names.Add(S(sb, 0)); series.Add(Flat(P(sb, 1)).Select(OpenUIRuntime.ToNum).ToList()); }
+                if (s is Bound sb) { names.Add(S(sb, 0)); series.Add(Numbers(P(sb, 1))); }
+                else if (s is double) { }
             }
+            if (P(b, 1) is List<object> rawSeries && rawSeries.Count > 0 && rawSeries.All(x => x is List<object>))
+                foreach (var arr in rawSeries) { names.Add(""); series.Add(Numbers(arr)); }
             if (labels.Count == 0 || series.Count == 0) return;
             double max = Math.Max(1e-9, series.SelectMany(x => x).DefaultIfEmpty(0).Max());
             var hv = P(b, 5);

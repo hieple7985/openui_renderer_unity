@@ -1,0 +1,21 @@
+{
+  "name": "OpenUI.Tests.Editor",
+  "rootNamespace": "OpenUI.Tests",
+  "references": [
+    "OpenUI.Runtime",
+    "UnityEngine.TestRunner",
+    "UnityEditor.TestRunner",
+    "UnityEngine.UI"
+  ],
+  "includePlatforms": [
+    "Editor"
+  ],
+  "overrideReferences": true,
+  "precompiledReferences": [
+    "nunit.framework.dll"
+  ],
+  "autoReferenced": false,
+  "defineConstraints": [
+    "UNITY_INCLUDE_TESTS"
+  ]
+}

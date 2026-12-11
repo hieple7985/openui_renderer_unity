@@ -46,4 +46,45 @@ rt3.State["d"]="2"; A(S(rt3,"total")=="3"&&calls==2,"refetch on var change");
 var rt4=Load("usage = Query(\"get\", {}, {rows: []})\nm = Mutation(\"save\", {})\ngo = Action([@Run(m), @Run(usage)])\n");
 int muts=0; rt4.ToolProvider=(t,a)=>{if(t=="save"){muts++;throw new Exception("fail");}return null;};
 rt4.Run(rt4.Defs["go"],null,null); A(muts==1,"mutation ran");
+// mutation: success is dirty and refreshes queries; failure stops later steps
+int fetches=0; var rt5=Load("usage = Query(\"get\", {}, {rows: []})\nm = Mutation(\"save\", {})\ngo = Action([@Run(m), @Run(usage)])\ntotal = @Count(usage.rows)\n");
+rt5.ToolProvider=(t,a)=>{if(t=="get")fetches++;return new Dictionary<string,object>{{"rows",new List<object>{1.0}}};};
+S(rt5,"total"); A(fetches==1,"first fetch");
+A(rt5.Run(rt5.Defs["go"],null,null),"successful mutation is dirty"); S(rt5,"total"); A(fetches==2,"mutation refreshed queries");
+var rt6=Load("usage = Query(\"get\", {}, {rows: []})\nm = Mutation(\"save\", {})\ngo = Action([@Run(m), @Set($x, 1)])\n$x = 0\ntotal = @Count(usage.rows)\n");
+rt6.ToolProvider=(t,a)=>{if(t=="save")throw new Exception("fail");return null;};
+A(!rt6.Run(rt6.Defs["go"],null,null)&&OpenUIRuntime.ToNum(rt6.GetState("x"))==0,"failed mutation stops later steps and is not dirty");
+// query failure falls back to defaults and is cached; nested args do not collide
+int boom=0; var rt7=Load("usage = Query(\"get\", {f: {a: $a}}, {rows: [9]})\n$a = 1\ntotal = @Sum(usage.rows)\n");
+rt7.ToolProvider=(t,a)=>{boom++;throw new Exception("x");};
+A(S(rt7,"total")=="9"&&S(rt7,"total")=="9"&&boom==1,"query failure -> defaults, cached "+boom);
+var rt8=Load("usage = Query(\"get\", {f: {a: $a}}, {rows: []})\n$a = 1\ntotal = @Sum(usage.rows)\n");
+rt8.ToolProvider=(t,a)=>new Dictionary<string,object>{{"rows",new List<object>{OpenUIRuntime.ToNum(((Dictionary<string,object>)a["f"])["a"])}}};
+A(S(rt8,"total")=="1","nested arg 1"); rt8.State["a"]=2.0; A(S(rt8,"total")=="2","nested arg key distinguishes values");
+// operators and functions
+var rt9=Load("a1 = 7 % 4\na2 = 2 < 3 && 3 <= 3 && 4 > 3 && 1 != 2\na3 = \"b\" > \"a\"\na4 = \"1\" == 1\na5 = null || \"d\"\na6 = false ? 1 : true ? 2 : 3\na7 = 1 - -2\na8 = !(1 == 2)\na9 = 1 / 0\nb1 = @Round(2.5)\nb2 = @Round(1.234, 99)\nrows = [{n: 3, k: \"a\"}, {n: 3, k: \"b\"}, {n: 1, k: \"c\"}]\nb3 = @Sort(rows, \"n\", \"desc\").k\nb4 = @Count(@Filter(rows, \"k\", \"contains\", \"B\"))\nb5 = @Filter(rows, \"n\", \"<=\", 1).k\n");
+foreach(var (id,exp) in new[]{("a1","3"),("a2","true"),("a3","true"),("a4","true"),("a5","d"),("a6","2"),("a7","3"),("a8","true"),("a9",""),("b1","3"),("b2","1.234")}) A(S(rt9,id)==exp,id+" "+S(rt9,id)+" != "+exp);
+A(string.Join(",",((List<object>)rt9.Eval(rt9.Defs["b3"],null)).Select(OpenUIRuntime.ToStr))=="a,b,c","sort desc keeps ties in original order");
+A(S(rt9,"b4")=="1","filter contains"); A(string.Join(",",((List<object>)rt9.Eval(rt9.Defs["b5"],null)).Select(OpenUIRuntime.ToStr))=="c","filter <=");
+// actions through references, cycles
+var rt10=Load("a = Action([b])\nb = @Set($v, \"1\")\n$v = \"0\"\nloop = Action([loop])\nx = Action([@ToAssistant(\"m\")])\n");
+A(rt10.Run(rt10.Defs["a"],null,null)&&rt10.GetState("v").Equals("1"),"action via ref");
+rt10.Run(rt10.Defs["loop"],null,null);
+var evs=new List<OpenUIEvent>(); A(!rt10.Run(rt10.Defs["x"],null,evs.Add)&&evs.Count==1,"event only is not dirty");
+rt10.Run(rt10.Defs["x"],null,e=>throw new Exception("handler"));
+// self-referencing values terminate
+var rt11=Load("a = b\nb = a\nc = [c, c]\nd = @Count(c)\n"); S(rt11,"a");
+// parser: nesting, escapes, root selection, last definition wins, completeness
+A(OpenUILang.Parse("x = "+new string('[',5000)+new string(']',5000),out _).Count==0,"deep nesting rejected without crashing");
+A(OpenUILang.Parse("x = "+new string('(',5000),out _).Count==0,"deep parens rejected");
+A(S(Load("s = \"caf\\u00e9\\r\""),"s")=="caf\u00e9\r","unicode and \\r escapes");
+OpenUILang.Parse("q = Query(\"t\", {}, {})\na = Action([])\nx = Stack([])\n",out var r1); A(r1=="x","root skips Query/Action");
+A(OpenUILang.Parse("root = Stack([])\nr = a == b\n",out _).ContainsKey("r"),"== in value");
+A(OpenUILang.Parse("root = Stack([])\nroot = Card([])\n",out _)["root"].Name=="Card","last definition wins");
+A(!OpenUILang.Parse("n = 12",out _).ContainsKey("n")&&OpenUILang.Parse("n = 12",out _,true).ContainsKey("n"),"bare tail needs complete");
+A(OpenUILang.Parse("x = )\ny = Stack([])\n",out _).ContainsKey("y"),"stray closer does not swallow later statements");
+// streaming: a definition, once present, never changes content as text grows
+var fullText="root = Stack([a, b])\na = TextContent(\"hi\" + \" there\")\nb = Button(\"Go\", @Set($v, 1))\n$v = 0\n";
+var finalDefs=OpenUILang.Parse(fullText,out _);
+for(int i=0;i<=fullText.Length;i++){var p=OpenUILang.Parse(fullText.Substring(0,i),out _);foreach(var kv in p)A(kv.Value.Kind==finalDefs[kv.Key].Kind&&kv.Value.Items.Count==finalDefs[kv.Key].Items.Count,"stable "+kv.Key+"@"+i);}
 Console.WriteLine("PARSER OK");}}

@@ -112,8 +112,8 @@ namespace OpenUI
                 case "+": return (a is string || b is string) ? ToStr(a) + ToStr(b) : (object)(ToNum(a) + ToNum(b));
                 case "-": return ToNum(a) - ToNum(b);
                 case "*": return ToNum(a) * ToNum(b);
-                case "/": return ToNum(a) / ToNum(b);
-                case "%": return ToNum(a) % ToNum(b);
+                case "/": return ToNum(b) == 0 ? null : (object)(ToNum(a) / ToNum(b));
+                case "%": return ToNum(b) == 0 ? null : (object)(ToNum(a) % ToNum(b));
                 case "==": return LooseEquals(a, b);
                 case "!=": return !LooseEquals(a, b);
                 case ">": return Compare(a, b) > 0;
@@ -125,7 +125,7 @@ namespace OpenUI
         }
 
         // ---- value helpers ----
-        public static bool Truthy(object v) => v != null && !(v is bool b && !b) && !(v is double d && d == 0) && !(v is string s && s.Length == 0);
+        public static bool Truthy(object v) => v != null && !(v is bool b && !b) && !(v is double d && (d == 0 || double.IsNaN(d))) && !(v is string s && s.Length == 0);
 
         public static string ToStr(object v)
         {
@@ -134,7 +134,8 @@ namespace OpenUI
                 case null: return "";
                 case string s: return s;
                 case bool b: return b ? "true" : "false";
-                case double d: return d.ToString("R", CultureInfo.InvariantCulture);
+                case double d: return double.IsNaN(d) || double.IsInfinity(d) ? "" : d.ToString("R", CultureInfo.InvariantCulture);
+                case List<object> _: case Dictionary<string, object> _: case Bound _: return "";
                 default: return v.ToString();
             }
         }
@@ -159,8 +160,11 @@ namespace OpenUI
 
         static int Compare(object a, object b)
         {
+            if (a == null || b == null) return a == b ? 0 : a == null ? -1 : 1;
             if (a is string sa && b is string sb) return string.CompareOrdinal(sa, sb);
-            return ToNum(a).CompareTo(ToNum(b));
+            double x = ToNum(a), y = ToNum(b);
+            if (double.IsNaN(x) || double.IsNaN(y)) return 0;
+            return x.CompareTo(y);
         }
 
         public static object Get(object obj, string field)
@@ -216,11 +220,11 @@ namespace OpenUI
                 case "Sort":
                 {
                     var field = ToStr(A(1)); bool desc = ToStr(A(2)) == "desc";
-                    var sorted = AsList(A(0)).OrderBy(it => Get(it, field), Comparer<object>.Create(Compare)).ToList(); // stable
-                    if (desc) sorted.Reverse();
-                    return sorted;
+                    var cmp = Comparer<object>.Create(Compare);
+                    var src = AsList(A(0));
+                    return (desc ? src.OrderByDescending(it => Get(it, field), cmp) : src.OrderBy(it => Get(it, field), cmp)).ToList();
                 }
-                case "Round": return Map(A(0), x => Math.Round(x, (int)ToNum(A(1)), MidpointRounding.AwayFromZero));
+                case "Round": return Map(A(0), x => Math.Round(x, (int)Math.Max(0, Math.Min(15, ToNum(A(1)))), MidpointRounding.AwayFromZero));
                 case "Abs": return Map(A(0), Math.Abs);
                 case "Floor": return Map(A(0), Math.Floor);
                 case "Ceil": return Map(A(0), Math.Ceiling);
@@ -237,10 +241,21 @@ namespace OpenUI
             if (ToolProvider == null) return defaultsValue;
             var tool = ToStr(Eval(q.Arg(0), sc));
             var args = Eval(q.Arg(1), sc) as Dictionary<string, object> ?? new Dictionary<string, object>();
-            var key = tool + "|" + string.Join(",", args.OrderBy(k => k.Key).Select(k => k.Key + "=" + ToStr(k.Value)));
+            var key = tool + "|" + KeyOf(args);
             if (queryCache.TryGetValue(key, out var cached)) return cached;
-            try { return queryCache[key] = ToolProvider(tool, args); }
-            catch (Exception) { return defaultsValue; }
+            try { return queryCache[key] = ToolProvider(tool, args) ?? defaultsValue; }
+            catch (Exception) { return queryCache[key] = defaultsValue; } // cache the failure too so a down backend is not retried on every render
+        }
+
+        static string KeyOf(object v)
+        {
+            switch (v)
+            {
+                case List<object> l: return "[" + string.Join(",", l.Select(KeyOf)) + "]";
+                case Dictionary<string, object> d: return "{" + string.Join(",", d.OrderBy(k => k.Key).Select(k => k.Key + ":" + KeyOf(k.Value))) + "}";
+                case string s: return "\"" + s + "\"";
+                default: return ToStr(v);
+            }
         }
 
         // ---- actions ----
@@ -249,6 +264,8 @@ namespace OpenUI
         {
             var steps = new List<Node>();
             Collect(action, steps, 0);
+            var host = emit;
+            emit = e => { try { host?.Invoke(e); } catch (Exception) { /* a faulty host handler must not abort the remaining steps */ } };
             bool dirty = false;
             foreach (var st in steps)
             {
@@ -273,7 +290,7 @@ namespace OpenUI
                         if (target.Name == "Query") { queryCache.Clear(); dirty = true; }
                         else if (target.Name == "Mutation" && ToolProvider != null)
                         {
-                            try { ToolProvider(ToStr(Eval(target.Arg(0), sc)), Eval(target.Arg(1), sc) as Dictionary<string, object> ?? new Dictionary<string, object>()); queryCache.Clear(); }
+                            try { ToolProvider(ToStr(Eval(target.Arg(0), sc)), Eval(target.Arg(1), sc) as Dictionary<string, object> ?? new Dictionary<string, object>()); queryCache.Clear(); dirty = true; }
                             catch (Exception) { return dirty; } // a failed mutation stops the remaining steps
                         }
                         break;
@@ -289,7 +306,7 @@ namespace OpenUI
         void Collect(Node n, List<Node> steps, int d)
         {
             if (n == null || d > 20) return;
-            if (n.Kind == NodeKind.Ref && Defs.TryGetValue(n.Name, out var def)) { Collect(def, steps, d + 1); return; }
+            if (n.Kind == NodeKind.Ref && Defs.TryGetValue(n.Name, out var def)) { if (d < 8) Collect(def, steps, d + 1); return; }
             if (n.Kind != NodeKind.Call) return;
             if (n.Name == "Action") { if (n.Arg(0)?.Kind == NodeKind.Array) foreach (var s in n.Arg(0).Items) Collect(s, steps, d + 1); }
             else if (n.Name[0] == '@') steps.Add(n);

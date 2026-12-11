@@ -50,7 +50,9 @@ Select is a click-to-cycle button rather than a dropdown. Parser and evaluator (
 
 ## Verification
 
-- `dotnet run --project tests/ParserCheck`: parser, streaming prefixes, operators, state, functions, actions, queries.
+- `dotnet run --project tests/ParserCheck`: parser, streaming prefixes, operators, state, functions, actions, queries (also run by CI).
+- Unity EditMode tests in `Packages/com.openui.renderer/Tests/Editor` (8 tests, passing on 6000.3): sample rendering, Select/state, typed input surviving rebuilds, `@ToAssistant` context and form state, tabs, self-referencing components, blocked URL schemes, Query via ToolProvider. Run them from the Test Runner after adding the package to `testables`.
+- Review notes: [docs/bmad-review.md](docs/bmad-review.md).
 - The package compiles in Unity 6000.3, and a headless Editor run drives the sample through streaming, a Select change updating a `$variable`,
   typed input surviving rebuilds, `@ToAssistant` context and form state, and `@Reset`.
 - Not yet verified by eye in Play mode; the screenshot above is a render of the sample in the Editor.

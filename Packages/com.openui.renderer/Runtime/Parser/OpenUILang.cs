@@ -26,12 +26,14 @@ namespace OpenUI
     /// </summary>
     public static class OpenUILang
     {
-        public static Dictionary<string, Node> Parse(string text, out string root)
+        /// <param name="complete">True once the stream has ended: a last line without a newline that ends in an identifier or number is then accepted.</param>
+        public static Dictionary<string, Node> Parse(string text, out string root, bool complete = false)
         {
+            text = text ?? "";
             var defs = new Dictionary<string, Node>();
             root = null;
             string first = null;
-            foreach (var stmt in SplitStatements(text))
+            foreach (var stmt in SplitStatements(text, complete))
             {
                 int eq = FindAssign(stmt);
                 if (eq <= 0) continue;
@@ -61,7 +63,7 @@ namespace OpenUI
         }
 
         // Splits on newlines that sit outside strings and brackets; an unterminated trailing statement is dropped.
-        static List<string> SplitStatements(string s)
+        static List<string> SplitStatements(string s, bool complete)
         {
             var res = new List<string>();
             var sb = new StringBuilder();
@@ -78,7 +80,7 @@ namespace OpenUI
                 }
                 if (c == '"') { inStr = true; sb.Append(c); }
                 else if (c == '(' || c == '[' || c == '{') { depth++; sb.Append(c); }
-                else if (c == ')' || c == ']' || c == '}') { depth--; sb.Append(c); }
+                else if (c == ')' || c == ']' || c == '}') { depth = Math.Max(0, depth - 1); sb.Append(c); }
                 else if (c == '\n' && depth <= 0)
                 {
                     if (sb.ToString().Trim().Length > 0) res.Add(sb.ToString());
@@ -88,7 +90,7 @@ namespace OpenUI
             }
             // Trailing statement without a newline: a bare identifier or number may still be growing, so only a closed bracket or string counts as complete.
             var tail = sb.ToString().TrimEnd();
-            if (!inStr && depth == 0 && tail.Length > 0 && ")]}\"".IndexOf(tail[tail.Length - 1]) >= 0) res.Add(tail);
+            if (!inStr && depth == 0 && tail.Length > 0 && (complete || ")]}\"".IndexOf(tail[tail.Length - 1]) >= 0)) res.Add(tail);
             return res;
         }
 
@@ -102,7 +104,7 @@ namespace OpenUI
 
         sealed class Parser
         {
-            readonly string s; int i;
+            readonly string s; int i; int nest;
             public Parser(string src) { s = src; }
             public bool AtEnd => i >= s.Length;
             public void SkipWs() { while (i < s.Length && char.IsWhiteSpace(s[i])) i++; }
@@ -119,6 +121,12 @@ namespace OpenUI
             static Node Bin(string op, Node a, Node b) => new Node { Kind = NodeKind.Binary, Name = op, Items = { a, b } };
 
             public Node ParseExpr()
+            {
+                if (++nest > 64) throw new FormatException("too deeply nested"); // keeps hostile model output from overflowing the stack
+                try { return ParseExprInner(); } finally { nest--; }
+            }
+
+            Node ParseExprInner()
             {
                 var c = ParseOr();
                 if (Eat("?"))
@@ -182,6 +190,12 @@ namespace OpenUI
             }
 
             Node ParseUnary()
+            {
+                if (++nest > 64) throw new FormatException("too deeply nested");
+                try { return ParseUnaryInner(); } finally { nest--; }
+            }
+
+            Node ParseUnaryInner()
             {
                 SkipWs();
                 if (!AtEnd && s[i] == '!' && !Peek("!=")) { i++; return new Node { Kind = NodeKind.Unary, Name = "!", Items = { ParseUnary() } }; }
@@ -280,7 +294,8 @@ namespace OpenUI
                     if (c == '\\' && i < s.Length)
                     {
                         char e = s[i++];
-                        sb.Append(e == 'n' ? '\n' : e == 't' ? '\t' : e);
+                        if (e == 'u' && i + 4 <= s.Length && int.TryParse(s.Substring(i, 4), NumberStyles.HexNumber, CultureInfo.InvariantCulture, out var cp)) { sb.Append((char)cp); i += 4; }
+                        else sb.Append(e == 'n' ? '\n' : e == 't' ? '\t' : e == 'r' ? '\r' : e);
                     }
                     else sb.Append(c);
                 }
