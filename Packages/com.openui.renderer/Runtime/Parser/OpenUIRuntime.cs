@@ -224,7 +224,8 @@ namespace OpenUI
         /// <summary>Parses a rules object literal such as `{required: true, minLength: 2}`. Keys with a false or null value are dropped.</summary>
         public static Dictionary<string, object> ParseRules(string rules)
         {
-            var defs = OpenUILang.Parse("r = " + rules, out _);
+            // A rules literal is always a whole value, so it is parsed as a finished stream.
+            var defs = OpenUILang.Parse("r = " + rules, out _, true);
             Node n;
             if (!defs.TryGetValue("r", out n) || n.Kind != NodeKind.Object) return new Dictionary<string, object>();
             var d = new Dictionary<string, object>();

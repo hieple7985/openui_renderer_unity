@@ -133,9 +133,10 @@ namespace OpenUI
                 var stmt = ReadStatement(lines, i, out used, out closed);
                 i += used;
                 if (stmt.Trim().Length == 0) continue;
-                // A statement is accepted when a newline ended it. The last line of the text has no newline yet: it counts only when the
-                // stream is complete, or when it already ends in a closing bracket or quote (a bare identifier or number may still grow).
-                if (!closed && !(complete || LooksFinished(stmt))) continue;
+                // A statement is accepted once a newline ended it. The last line of the text has no newline yet, and cannot be told
+                // apart from the start of a longer expression (`f(1)` may grow into `f(1) + 2`), so it waits for its newline or for the
+                // end of the stream. This is what keeps a streamed UI from showing a statement and then changing its shape.
+                if (!closed && !complete) continue;
                 res.Add(stmt);
             }
             return res;
@@ -191,7 +192,8 @@ namespace OpenUI
                 char c = line[i];
                 if (quote != '\0')
                 {
-                    if (c == '\\' && quote == '"' && i + 1 < line.Length) i++;
+                    // An escape hides the next character in both quote styles, so \' and \" never end a string.
+                    if (c == '\\' && i + 1 < line.Length) i++;
                     else if (c == quote) quote = '\0';
                     continue;
                 }

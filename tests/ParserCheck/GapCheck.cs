@@ -34,6 +34,12 @@ static class GapCheck
         // G-02 single-quoted strings
         A(Str(OpenUILang.Parse("a = 'it\\'s'\n", out _), "a") == "it's", "G-02", "escaped quote");
         A(Str(OpenUILang.Parse("a = 'x\\nb'\n", out _), "a") == "x\nb", "G-02", "newline escape");
+        A(Str(OpenUILang.Parse("a = 'p\\tq'\n", out _), "a") == "p\tq", "G-02", "tab escape");
+        A(Str(OpenUILang.Parse("a = 'x\\\\y'\n", out _), "a") == "x\\y", "G-02", "backslash escape");
+        A(Str(OpenUILang.Parse("a = 'e\\u0041f'\n", out _), "a") == "eu0041f", "G-02", "an unknown escape keeps only the escaped character");
+        A(Str(OpenUILang.Parse("a = \"it's\"\nb = 2\n", out _), "a") == "it's", "G-02", "a single quote inside a double-quoted string does not open a string");
+        A(OpenUILang.Parse("a = \"it's\"\nb = 2\n", out _).ContainsKey("b"), "G-02", "the statement after it still parses");
+        A(!OpenUILang.Parse("a = 'x\nb = 2\n", out _, true).ContainsKey("b"), "G-02", "an unterminated single quote runs to the end of the text");
 
         // G-03 index access
         var r3 = Load("rows = [1, 2, 3]\nm = {a: 1, b: 2}\nk = \"b\"\nx = rows[1]\ny = m[k]\nz = rows[9]\nw = nothing[0]\nv = rows[-1]\n");
@@ -47,18 +53,38 @@ static class GapCheck
         A(full.Count == 1 && full["root"].Items.Count == 1 && full["root"].Arg(0).Items.Count == 2, "G-04", "full text gives one statement with two children: " + full.Count);
         // Every prefix of a multi-line statement parses without error, and the statement appears only once it is closed.
         bool held = true; int appearedAt = -1;
-        for (int i = 0; i < ml.Length; i++)
+        for (int i = 0; i <= ml.Length; i++)
         {
             var p = OpenUILang.Parse(ml.Substring(0, i), out _);
             if (p.Count > 0 && appearedAt < 0) appearedAt = i;
             if (p.Count > 0 && (p["root"].Arg(0) == null || p["root"].Arg(0).Items.Count != 2)) held = false;
         }
-        A(held && appearedAt >= ml.Length - 2, "G-04", "an open multi-line statement is not accepted before its brackets close; first appeared at " + appearedAt + " of " + ml.Length);
+        // With its closing bracket and newline the statement is whole: it appears at exactly that prefix (the whole text), not sooner.
+        int wholeAt = ml.Length;
+        A(held && appearedAt == wholeAt, "G-04", "a multi-line statement appears exactly when its last line has its newline; first appeared at " + appearedAt + ", expected " + wholeAt);
         var ternary = "t = $show\n  ? TextContent(\"a\")\n  : null\n$show = true\n";
         var tdefs = OpenUILang.Parse(ternary, out _, true);
         A(tdefs.ContainsKey("t") && tdefs["t"].Kind == NodeKind.Ternary && tdefs.ContainsKey("$show"), "G-04", "a ternary split over lines is one statement with all three parts");
         A(!OpenUILang.Parse(ternary.Substring(0, ternary.Length - "$show = true\n".Length - 1), out _).ContainsKey("t"), "G-04", "a ternary is not accepted before its ':' arm has arrived");
         A(OpenUILang.Parse("a = 1\nb = 2\n", out _).Count == 2 && OpenUILang.Parse("a = 1\nb = 2\n", out _)["b"].Num == 2, "G-04", "two plain lines stay two statements");
+        A(!OpenUILang.Parse("t = $show\n? TextContent(\"a\")\n", out _, true).ContainsKey("t"), "G-04", "a ternary without its ':' arm is held");
+        var tb = OpenUILang.Parse("t = $show ? {a: 1} : {a: 2}\nb = 2\n", out _);
+        A(tb.ContainsKey("t") && tb["t"].Kind == NodeKind.Ternary && tb.ContainsKey("b"), "G-04", "a ':' inside braces is not a ternary arm");
+        // A statement is not accepted while its last token may still grow into something else.
+        foreach (var pre in new[] { "a = f(1) /", "a = f(1) +", "a = rows[1]", "a = x.y", "a = f(1)." })
+            A(!OpenUILang.Parse(pre, out _).ContainsKey("a"), "G-04", "held while incomplete: [" + pre + "]");
+        // A comment that is still arriving does not let the statement through, and never changes its value once it is in.
+        var withComment = "a = 1 // note\nb = 2\n";
+        string acceptedValue = null; int acceptedAt = -1;
+        for (int i = 0; i <= withComment.Length; i++)
+        {
+            var d = OpenUILang.Parse(withComment.Substring(0, i), out _);
+            if (!d.ContainsKey("a")) continue;
+            var v = OpenUIRuntime.ToStr(new OpenUIRuntime().Eval(d["a"], null));
+            if (acceptedAt < 0) { acceptedAt = i; acceptedValue = v; }
+            A(v == acceptedValue, "G-01", "a statement does not change once it is accepted, at " + i);
+        }
+        A(acceptedAt == withComment.IndexOf('\n') + 1 && acceptedValue == "1", "G-01", "a statement with a comment is accepted at its newline: at " + acceptedAt + " value " + acceptedValue);
 
         // G-05 fences and markers
         var fenced = "Sure, here you go:\n```openui\nroot = TextContent(\"in fence\")\n```\nHope that helps.";
@@ -73,7 +99,19 @@ static class GapCheck
         A(TextOf(OpenUILang.Parse("prose\n" + onlyFirst, out _, true), "root") == "old", "G-05", "text before the first content marker is dropped");
         A(TextOf(OpenUILang.Parse(marked.Substring(0, marked.IndexOf("]]>openui:context") - 1), out _, true), "root") == "new", "G-05", "a context section is not part of the program");
         A(TextOf(OpenUILang.Parse(onlyFirst.Substring(0, onlyFirst.Length - 3), out _, true), "root") == "old", "G-05", "a marker line that is still arriving does not disturb the section before it");
-        A(TextOf(OpenUILang.Parse("text before ```openui\nroot = TextContent(\"mid\")\n```\n", out _, true), "root") == "mid", "G-05", "a content marker in the middle of a line");
+        A(TextOf(OpenUILang.Parse("text before ```openui\nroot = TextContent(\"mid\")\n```\n", out _, true), "root") == "mid", "G-05", "a fence that does not start a line is ignored");
+        // A `]]>openui:content` marker in the middle of a line starts a new line there.
+        A(TextOf(OpenUILang.Parse("prose ]]>openui:content?library=x\nroot = TextContent(\"mid\")\n", out _, true), "root") == "mid", "G-05", "a content marker in the middle of a line starts the section");
+        A(TextOf(OpenUILang.Parse("prose ]]>openui:context\nroot = TextContent(\"raw\")\n", out _, true), "root") == "raw", "G-05", "a mid-line marker of another kind is not split");
+        // Markers take precedence over fences; with no content marker the text is used as written.
+        A(TextOf(OpenUILang.Parse("```openui\nroot = TextContent(\"fenced\")\n```\n]]>openui:content?library=x\nroot = TextContent(\"marked\")\n]]>openui:end\n", out _, true), "root") == "marked", "G-05", "a content marker beats an earlier fence");
+        A(TextOf(OpenUILang.Parse("]]>openui:context\n{}\n]]>openui:end\nroot = TextContent(\"raw\")\n", out _, true), "root") == "raw", "G-05", "only context and end markers: the text is used as written");
+        A(TextOf(OpenUILang.Parse("```openui\nroot = TextContent(\"in\")\n]]>openui:end\n", out _, true), "root") == "in", "G-05", "an end marker without a content marker keeps the fence");
+        // Fences: an open fence runs to the end of the text, an untagged fence counts, and an openui-js fence is a script, not a program.
+        A(TextOf(OpenUILang.Parse("```openui\nroot = TextContent(\"mid\")\n", out _, true), "root") == "mid", "G-05", "an unterminated fence runs to the end");
+        A(TextOf(OpenUILang.Parse("```\nroot = TextContent(\"untagged\")\n```\n", out _, true), "root") == "untagged", "G-05", "an untagged fence");
+        A(TextOf(OpenUILang.Parse("```openui-js\nvar x = 1\n```\n```openui\nroot = TextContent(\"real\")\n```\n", out _, true), "root") == "real", "G-05", "an openui-js fence is skipped");
+        A(TextOf(OpenUILang.Parse("root = TextContent(\"outside\")\n```js\nlet x = 1\n```\n", out _, true), "root") == "outside", "G-05", "a fence with no statement does not hide the text around it");
         A(OpenUILang.Parse("root = TextContent(\"plain\")\n", out _, true).ContainsKey("root"), "G-05", "plain text still parses");
 
         // A call leaves nothing behind: the parser holds no state between calls, which matters because SetText runs on every chunk.

@@ -77,7 +77,7 @@ var rt11=Load("a = b\nb = a\nc = [c, c]\nd = @Count(c)\n"); S(rt11,"a");
 // parser: nesting, escapes, root selection, last definition wins, completeness
 A(OpenUILang.Parse("x = "+new string('[',5000)+new string(']',5000),out _).Count==0,"deep nesting rejected without crashing");
 A(OpenUILang.Parse("x = "+new string('(',5000),out _).Count==0,"deep parens rejected");
-A(S(Load("s = \"caf\\u00e9\\r\""),"s")=="caf\u00e9\r","unicode and \\r escapes");
+A(S(Load("s = \"caf\\u00e9\\r\"\n"),"s")=="caf\u00e9\r","unicode and \\r escapes");
 OpenUILang.Parse("q = Query(\"t\", {}, {})\na = Action([])\nx = Stack([])\n",out var r1); A(r1=="x","root skips Query/Action");
 A(OpenUILang.Parse("root = Stack([])\nr = a == b\n",out _).ContainsKey("r"),"== in value");
 A(OpenUILang.Parse("root = Stack([])\nroot = Card([])\n",out _)["root"].Name=="Card","last definition wins");
