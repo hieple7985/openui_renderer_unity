@@ -76,6 +76,14 @@ static class GapCheck
         A(TextOf(OpenUILang.Parse("text before ```openui\nroot = TextContent(\"mid\")\n```\n", out _, true), "root") == "mid", "G-05", "a content marker in the middle of a line");
         A(OpenUILang.Parse("root = TextContent(\"plain\")\n", out _, true).ContainsKey("root"), "G-05", "plain text still parses");
 
+        // A call leaves nothing behind: the parser holds no state between calls, which matters because SetText runs on every chunk.
+        const string tail = "root = TextContent(\"done\")\n";
+        foreach (var earlier in new[] { "root = TextContent(\"unterminated\n", "x = TextContent(\"abc", "x = 1\n", "```openui\n$b = \"7\"\n```\n", "]]>openui:end\n" })
+            A(OpenUILang.Parse(earlier, out _, true).Count >= 0 && OpenUILang.Parse(tail, out _, true).ContainsKey("root"), "G-05", "an earlier parse does not affect the next one: " + earlier.Replace("\n", "\\n"));
+        // An unclosed bracket is an unfinished statement: it is held, not rendered, even when the stream is marked complete.
+        A(!OpenUILang.Parse("root = TextContent(\"done\"\n", out _, true).ContainsKey("root"), "G-04", "an unclosed bracket is never accepted");
+        A(OpenUILang.Parse(tail, out _, true).ContainsKey("root"), "G-04", "the same line with its bracket closed is accepted");
+
         // R-01 mutation result
         var r1 = Load("m = Mutation(\"save\", {})\ns0 = m.status\ns1 = m.error\n");
         A(S(r1, "s0") == "idle" && S(r1, "s1") == "", "R-01", "idle " + S(r1, "s0") + " " + S(r1, "s1"));

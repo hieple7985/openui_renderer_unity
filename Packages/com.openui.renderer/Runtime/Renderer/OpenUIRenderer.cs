@@ -81,6 +81,8 @@ namespace OpenUI
             try { Build(root, transform); }
             catch (Exception e) { Debug.LogException(e); }
             runtime.PruneFields(touchedFields); // fields that are no longer on screen
+            // Errors from editing belong to a field on screen; drop the ones whose field is gone or no longer has rules.
+            foreach (var k in liveErrors.Keys.Where(k => !fieldRules.ContainsKey(k)).ToList()) liveErrors.Remove(k);
             // Keep the flat Form map that hosts read in step with the scoped store.
             runtime.Form.Clear();
             foreach (var k in touchedFields)
