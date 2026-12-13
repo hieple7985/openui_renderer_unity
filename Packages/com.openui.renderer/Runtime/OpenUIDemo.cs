@@ -1,5 +1,6 @@
 using System;
 using System.Collections;
+using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.EventSystems;
 using UnityEngine.UI;
@@ -12,22 +13,27 @@ namespace OpenUI
         public float charsPerSecond = 120f;
         [TextArea(8, 30)] public string sample = DefaultSample;
 
+        // Written the way a model writes it: root first, then state, then components, so the UI appears top-down while it streams.
+        // A title of 3 characters passes the form rule but makes the tool fail, which shows the error callout.
         public const string DefaultSample =
-@"root = Stack([title, card, tabs, chart, line, filter, summary, tags, form])
+@"root = Stack([header, charts, filter, summary, form, done, failed], ""column"", ""m"")
 $days = ""7""
-title = TextContent(""Q4 report"", ""large-heavy"")
-card = Card([CardHeader(""Summary"", ""Quarter over quarter""), TextContent(""Revenue is up 18% on last quarter."", ""default""), table])
+$title = """"
+feedback = Mutation(""save_report"", {title: $title, days: $days})
+header = Card([CardHeader(""Q4 report"", ""Revenue is up 18% on last quarter.""), table], ""card"", ""row"", ""l"")
 table = Table([Col(""Region"", [""EMEA"", ""APAC"", ""AMER""]), Col(""Revenue"", [""1.2M"", ""0.9M"", ""2.4M""])])
-tabs = Tabs([TabItem(""a"", ""Overview"", [TextContent(""Everything is on track."", ""default"")]), TabItem(""b"", ""Risks"", [TextContent(""APAC churn is rising."", ""default"")])])
-chart = BarChart([""Q1"", ""Q2"", ""Q3""], [Series(""Sales"", [4, 7, 9]), Series(""Costs"", [3, 4, 5])], ""grouped"")
-line = LineChart([""Mon"", ""Tue"", ""Wed"", ""Thu"", ""Fri""], [Series(""Visits"", [3, 5, 4, 8, 7]), Series(""Signups"", [1, 2, 2, 4, 5])])
+charts = Stack([bars, pie], ""row"", ""l"")
+bars = BarChart([""Q1"", ""Q2"", ""Q3""], [Series(""Sales"", [4, 7, 9]), Series(""Costs"", [3, 4, 5])], ""grouped"", null, ""$M"", 110)
+pie = PieChart([""EMEA"", ""APAC"", ""AMER""], [1.2, 0.9, 2.4], ""donut"")
 filter = FormControl(""Date range"", Select(""days"", [SelectItem(""7"", ""7 days""), SelectItem(""30"", ""30 days"")], null, null, $days))
 summary = TextContent(""Showing last "" + $days + "" days, total sales "" + @Sum([4, 7, 9]) * ($days == ""30"" ? 4 : 1))
-tags = Stack(@Each([""on track"", ""APAC risk""], ""t"", Tag(t)), ""row"")
-form = Form(""ask"", actions, [FormControl(""Question"", Input(""q"", ""Ask a follow-up"", ""text""))])
-actions = Buttons([go, reset], ""row"")
-go = Button(""Ask"", @ToAssistant(""Tell me more"", {range: $days}), ""primary"")
-reset = Button(""Reset"", Action([@Reset($days), @ToAssistant(""Start over"")]), ""secondary"")
+form = Form(""report"", actions, [field])
+field = FormControl(""Title"", Input(""title"", ""Name this report"", ""text"", {required: true, minLength: 3}, $title))
+actions = Buttons([save, reset], ""row"")
+save = Button(""Save report"", Action([@Run(feedback), @Reset($title)]), ""primary"")
+reset = Button(""Start over"", Action([@Reset($days, $title), @ToAssistant(""Start over"")]), ""secondary"")
+done = feedback.status == ""success"" ? Callout(""success"", ""Saved"", ""Report #"" + feedback.data.id + "" created."") : null
+failed = feedback.status == ""error"" ? Callout(""error"", ""Could not save"", feedback.error) : null
 ";
 
         void Start()
@@ -75,6 +81,14 @@ reset = Button(""Reset"", Action([@Reset($days), @ToAssistant(""Start over"")]),
             holder.AddComponent<ContentSizeFitter>().verticalFit = ContentSizeFitter.FitMode.PreferredSize;
             var renderer = holder.AddComponent<OpenUIRenderer>();
             renderer.OnEvent += e => Debug.Log("[OpenUI] " + e.Type + " " + e.Message + " form={" + string.Join(", ", System.Linq.Enumerable.Select(e.FormState, kv => kv.Key + "=" + kv.Value)) + "}");
+            // Stands in for the app's backend. A real app calls its API here; the model only wrote the wiring in the sample.
+            renderer.ToolProvider = (tool, args) =>
+            {
+                Debug.Log("[OpenUI] tool " + tool + " " + string.Join(", ", System.Linq.Enumerable.Select(args, kv => kv.Key + "=" + kv.Value)));
+                var title = OpenUIRuntime.ToStr(args.TryGetValue("title", out var t) ? t : null);
+                if (title.Length < 4) throw new Exception("The report title must have at least 4 characters.");
+                return new Dictionary<string, object> { { "id", 1042.0 } };
+            };
             StartCoroutine(Stream(renderer));
         }
 

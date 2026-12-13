@@ -531,6 +531,8 @@ namespace OpenUI
         }
 
         // A filled shape per series, drawn from points normalised to the rect. `fill` closes the shape down to the baseline.
+        // A Graphic draws through a CanvasRenderer on its own object. RequireComponent adds it whoever creates the object.
+        [RequireComponent(typeof(CanvasRenderer))]
         sealed class LineGraphic : MaskableGraphic
         {
             public List<List<float>> Lines = new List<List<float>>(); // y values in 0..1
@@ -596,7 +598,9 @@ namespace OpenUI
             var totals = labels.Select((_, i) => series.Sum(sr => i < sr.Count ? sr[i] : 0)).ToList();
             double max = Math.Max(1e-9, stacked ? totals.Max() : series.SelectMany(x => x).DefaultIfEmpty(0).Max());
             float height = Height(b, 5, 120);
-            var chart = NewRect("BarChart", parent);
+            // The chart is a column: bars, axis labels, then its own legend, so it stays one block wherever it is placed.
+            var wrap = Group("BarChart", parent, false, 4);
+            var chart = NewRect("Plot", wrap.transform);
             var row = chart.AddComponent<HorizontalLayoutGroup>();
             row.spacing = 10; row.childControlWidth = row.childControlHeight = true; row.childForceExpandHeight = true; row.childForceExpandWidth = true;
             chart.AddComponent<LayoutElement>().minHeight = height + fontSize * 2;
@@ -626,7 +630,7 @@ namespace OpenUI
                 }
                 var lt = Label(labels[i], col.transform, fontSize - 3); lt.alignment = TextAnchor.UpperCenter;
             }
-            Legend(parent, names);
+            Legend(wrap.transform, names);
         }
 
         // HorizontalBarChart(labels, series, variant?, xLabel?, yLabel?): one row per label, bars growing to the right.
@@ -665,7 +669,40 @@ namespace OpenUI
             Legend(chart.transform, names);
         }
 
-        // PieChart(labels, values, variant?, appearance?): one filled Image per slice. "donut" covers the centre with a disc.
+        // One wedge of a pie, or one ring segment for a donut. Built from triangles so it needs no sprite.
+        [RequireComponent(typeof(CanvasRenderer))]
+        sealed class WedgeGraphic : MaskableGraphic
+        {
+            public float FromDegrees, ToDegrees;   // clockwise from the top
+            public float InnerRadius;              // as a fraction of the radius: 0 for a pie, > 0 for a donut ring
+            protected override void OnPopulateMesh(VertexHelper vh)
+            {
+                vh.Clear();
+                var r = GetPixelAdjustedRect(); var c = r.center; float radius = Mathf.Min(r.width, r.height) * 0.5f;
+                float sweep = ToDegrees - FromDegrees;
+                if (sweep <= 0f || radius <= 0f) return;
+                int steps = Mathf.Max(1, Mathf.CeilToInt(48f * sweep / 360f));
+                for (int s = 0; s < steps; s++)
+                {
+                    float a0 = Mathf.Deg2Rad * (FromDegrees + sweep * s / steps), a1 = Mathf.Deg2Rad * (FromDegrees + sweep * (s + 1) / steps);
+                    int v = vh.currentVertCount; var col = color;
+                    Vector2 P(float ang, float rad) => c + new Vector2(Mathf.Sin(ang), Mathf.Cos(ang)) * rad;
+                    if (InnerRadius <= 0f)
+                    {
+                        vh.AddVert(c, col, Vector2.zero); vh.AddVert(P(a0, radius), col, Vector2.zero); vh.AddVert(P(a1, radius), col, Vector2.zero);
+                        vh.AddTriangle(v, v + 1, v + 2);
+                    }
+                    else
+                    {
+                        vh.AddVert(P(a0, radius), col, Vector2.zero); vh.AddVert(P(a1, radius), col, Vector2.zero);
+                        vh.AddVert(P(a1, radius * InnerRadius), col, Vector2.zero); vh.AddVert(P(a0, radius * InnerRadius), col, Vector2.zero);
+                        vh.AddTriangle(v, v + 1, v + 2); vh.AddTriangle(v, v + 2, v + 3);
+                    }
+                }
+            }
+        }
+
+        // PieChart(labels, values, variant?, appearance?): one wedge per value; "donut" draws a ring.
         void BuildPieChart(Bound b, Transform parent)
         {
             var labels = Flat(P(b, 0)).Select(OpenUIRuntime.ToStr).ToList();
@@ -682,21 +719,13 @@ namespace OpenUI
             for (int i = 0; i < labels.Count && i < values.Count; i++)
             {
                 if (values[i] <= 0) continue;
+                float share = (float)(values[i] / total);
                 var slice = NewRect("Slice", pie.transform);
                 var srt = slice.GetComponent<RectTransform>();
-                srt.anchorMin = srt.anchorMax = new Vector2(0.5f, 0.5f); srt.sizeDelta = new Vector2(size, size); srt.pivot = new Vector2(0.5f, 0.5f);
-                srt.localEulerAngles = new Vector3(0, 0, -turn);
-                var img = slice.AddComponent<Image>(); img.color = Palette[i % Palette.Length]; img.raycastTarget = false;
-                img.type = Image.Type.Filled; img.fillMethod = Image.FillMethod.Radial360; img.fillOrigin = 1; img.fillClockwise = true;
-                img.fillAmount = (float)(values[i] / total);
-                turn += (float)(values[i] / total) * 360f;
-            }
-            if (donut)
-            {
-                var hole = NewRect("Hole", pie.transform);
-                var hrt = hole.GetComponent<RectTransform>();
-                hrt.anchorMin = hrt.anchorMax = new Vector2(0.5f, 0.5f); hrt.sizeDelta = new Vector2(size * 0.56f, size * 0.56f); hrt.pivot = new Vector2(0.5f, 0.5f);
-                hole.AddComponent<Image>().color = Color.white;
+                srt.anchorMin = Vector2.zero; srt.anchorMax = Vector2.one; srt.offsetMin = srt.offsetMax = Vector2.zero;
+                var g = slice.AddComponent<WedgeGraphic>(); g.color = Palette[i % Palette.Length]; g.raycastTarget = false;
+                g.FromDegrees = turn; g.ToDegrees = turn + share * 360f; g.InnerRadius = donut ? 0.56f : 0f;
+                turn += share * 360f;
             }
             var legend = Group("Legend", body.transform, false, 3);
             for (int i = 0; i < labels.Count && i < values.Count; i++)
@@ -704,7 +733,6 @@ namespace OpenUI
                 var entry = Group("Entry", legend.transform, true, 6);
                 var sw = NewRect("Swatch", entry.transform); sw.AddComponent<Image>().color = Palette[i % Palette.Length];
                 var sle = sw.AddComponent<LayoutElement>(); sle.minWidth = sle.preferredWidth = 10; sle.minHeight = sle.preferredHeight = 10;
-                // "P0" adds a culture-dependent space before the percent sign; format the number explicitly instead.
                 Label(labels[i] + "   " + Mathf.RoundToInt((float)(values[i] / total) * 100) + "%", entry.transform, fontSize - 3);
             }
         }

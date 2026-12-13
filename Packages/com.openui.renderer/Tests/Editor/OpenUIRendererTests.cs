@@ -28,11 +28,10 @@ namespace OpenUI.Tests
         Text Find(string startsWith) => go.GetComponentsInChildren<Text>(true).FirstOrDefault(t => t.text.StartsWith(startsWith));
         Button Btn(string label) => go.GetComponentsInChildren<Button>(true).First(b => b.GetComponentInChildren<Text>() && b.GetComponentInChildren<Text>().text.StartsWith(label));
         void Click(string label) => Btn(label).onClick.Invoke();
-        // A Select opens a list: press the trigger, then press the option.
+        // Opens a Select and presses one of its options.
         void Choose(string option)
         {
-            var trigger = go.GetComponentsInChildren<Button>(true).First(b => b.GetComponentInChildren<Text>().text.EndsWith("v") && b.transform.parent.name == "Select");
-            trigger.onClick.Invoke();
+            SelectTrigger().onClick.Invoke();
             Click(option);
         }
         string AllText() => string.Join(" | ", go.GetComponentsInChildren<Text>(true).Select(t => t.text));
@@ -49,6 +48,17 @@ namespace OpenUI.Tests
             "ok = res.status == \"success\" ? Callout(\"success\", \"Created\", \"Done.\") : null\n" +
             "note = Button(\"Tell me more\")\n";
 
+        const string QuerySample =
+            "root = Stack([filter, total, table])\n" +
+            "$region = \"EMEA\"\n" +
+            "data = Query(\"revenue\", {region: $region}, {rows: []})\n" +
+            "filter = FormControl(\"Region\", Select(\"region\", [SelectItem(\"EMEA\", \"EMEA\"), SelectItem(\"APAC\", \"APAC\"), SelectItem(\"AMER\", \"AMER\")], null, null, $region))\n" +
+            "total = TextContent(\"Total for \" + $region + \": \" + @Sum(data.rows.amount) + \" across \" + @Count(data.rows) + \" rows\")\n" +
+            "table = Table([Col(\"Quarter\", data.rows.quarter), Col(\"Revenue\", data.rows.amount)])\n";
+
+        // The Select trigger is the button inside a "Select" group whose label ends with the dropdown mark.
+        Button SelectTrigger() => go.GetComponentsInChildren<Button>(true).First(b => b.GetComponentInChildren<Text>().text.EndsWith("v") && b.transform.parent.name == "Select");
+
         [Test]
         public void SampleStreamsAndRendersEveryComponent()
         {
@@ -57,46 +67,149 @@ namespace OpenUI.Tests
             Assert.IsNull(Find("["), "no unsupported-component placeholder expected: " + AllText());
         }
 
+        // D-01: every control the demo asks the viewer to use is inside the visible panel without scrolling.
+        // Built through OpenUIDemo so the panel, its scroll view and its 1280x720 scaler are the real ones.
         [Test]
-        public void SelectUpdatesStateAndKeepsTypedInput()
+        public void DemoControlsAreInsideTheVisiblePanel()
         {
-            Stream(OpenUIDemo.DefaultSample);
-            go.GetComponentInChildren<InputField>(true).text = "hello";
-            Choose("30 days");
-            Assert.IsNotNull(Find("Showing last 30 days, total sales 80"), AllText());
-            Assert.AreEqual("hello", go.GetComponentInChildren<InputField>(true).text);
+            var demoGo = new GameObject("Demo");
+            var demo = demoGo.AddComponent<OpenUIDemo>();
+            try
+            {
+                var start = typeof(OpenUIDemo).GetMethod("Start", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
+                start.Invoke(demo, null);
+                var canvas = Object.FindObjectOfType<Canvas>();
+                var scaler = canvas.GetComponent<CanvasScaler>();
+                scaler.uiScaleMode = CanvasScaler.ScaleMode.ConstantPixelSize; // 1 canvas unit = 1 pixel of the 640x720 panel
+                var viewport = canvas.transform.Find("Panel").GetComponent<RectTransform>();
+                var content = viewport.Find("Content").GetComponent<RectTransform>();
+                var renderer = content.Find("Renderer").GetComponent<OpenUIRenderer>();
+                renderer.SetText(OpenUIDemo.DefaultSample, true);
+                Canvas.ForceUpdateCanvases();
+                for (int i = 0; i < 3; i++) LayoutRebuilder.ForceRebuildLayoutImmediate(content);
+
+                float visibleHeight = viewport.rect.height;
+                // Content is anchored to the top of the viewport, so a block's bottom must not be below -visibleHeight.
+                var report = "viewport height " + visibleHeight.ToString("F0") + ", content height " + content.rect.height.ToString("F0") + "\n";
+                foreach (Transform block in renderer.transform.GetChild(0))
+                {
+                    var corners = new Vector3[4];
+                    ((RectTransform)block).GetWorldCorners(corners);
+                    float bottom = content.InverseTransformPoint(corners[0]).y, top = content.InverseTransformPoint(corners[1]).y;
+                    bool inside = bottom > -visibleHeight + 1f;
+                    report += block.name + "  top=" + top.ToString("F0") + "  bottom=" + bottom.ToString("F0") + (inside ? "" : "   <-- BELOW THE VISIBLE PANEL") + "\n";
+                    Assert.IsTrue(inside, "a block of the sample cannot be seen without scrolling:\n" + report);
+                }
+                var texts = renderer.GetComponentsInChildren<Text>(true).Select(t => t.text).ToList();
+                Assert.IsTrue(texts.Any(t => t.EndsWith("v")), "the Select trigger is on screen:\n" + report);
+                Assert.IsTrue(texts.Any(t => t == "Save report"), "the primary button is on screen:\n" + report);
+            }
+            finally { Object.DestroyImmediate(demoGo); }
         }
 
         [Test]
-        public void ToAssistantCarriesContextAndFormState()
+        public void DemoSelectChangesTheSummary()
         {
             Stream(OpenUIDemo.DefaultSample);
+            SelectTrigger().onClick.Invoke();
+            Click("30 days");
+            Assert.IsNotNull(Find("Showing last 30 days, total sales 80"), AllText());
+        }
+
+        [Test]
+        public void DemoSaveShowsTheSuccessCalloutAndClearsTheField()
+        {
+            int calls = 0;
+            r.ToolProvider = (tool, args) => { calls++; Assert.AreEqual("save_report", tool); return new Dictionary<string, object> { { "id", 1042.0 } }; };
+            Stream(OpenUIDemo.DefaultSample);
+            var field = go.GetComponentInChildren<InputField>(true);
+            field.text = "Q4 review";
+            Click("Save report");
+            Assert.AreEqual(1, calls, "the mutation ran");
+            Assert.IsNotNull(Find("Report #1042 created."), AllText());
+            Assert.AreEqual("", go.GetComponentInChildren<InputField>(true).text, "@Reset cleared the field");
+        }
+
+        [Test]
+        public void DemoSaveShowsTheErrorCalloutWhenTheToolFails()
+        {
+            r.ToolProvider = (tool, args) => { throw new System.Exception("The report title must have at least 4 characters."); };
+            Stream(OpenUIDemo.DefaultSample);
+            go.GetComponentInChildren<InputField>(true).text = "abc"; // passes minLength 3, fails in the tool
+            Click("Save report");
+            Assert.IsNotNull(Find("Could not save"), AllText());
+            Assert.IsNotNull(Find("The report title must have at least 4 characters."), AllText());
+            Assert.AreEqual("abc", go.GetComponentInChildren<InputField>(true).text, "the field is kept so it can be corrected");
+        }
+
+        [Test]
+        public void SelectBoundToAVariableRefetchesTheQuery()
+        {
+            var asked = new List<string>();
+            r.ToolProvider = (tool, args) =>
+            {
+                var region = OpenUIRuntime.ToStr(args["region"]); asked.Add(region);
+                var rows = new List<object>();
+                for (int i = 1; i <= (region == "EMEA" ? 2 : 3); i++) rows.Add(new Dictionary<string, object> { { "quarter", "Q" + i }, { "amount", (double)(i * 10) } });
+                return new Dictionary<string, object> { { "rows", rows } };
+            };
+            Stream(QuerySample);
+            Assert.IsNotNull(Find("Total for EMEA: 30 across 2 rows"), AllText());
+            SelectTrigger().onClick.Invoke();
+            Click("AMER");
+            Assert.IsNotNull(Find("Total for AMER: 60 across 3 rows"), AllText());
+            Assert.AreEqual(new[] { "EMEA", "AMER" }, asked, "one fetch per argument value");
+            Assert.IsNotNull(Find("Q3"), "the table shows the new rows");
+        }
+
+        [Test]
+        public void SelectUpdatesTheExpressionsThatReadTheVariable()
+        {
+            // No tool is given, so the Query stays at its default; the Select still drives the expressions that read $region.
+            r.SetText(
+                "root = Stack([filter, total])\n" +
+                "$region = \"EMEA\"\n" +
+                "filter = FormControl(\"Region\", Select(\"region\", [SelectItem(\"EMEA\", \"EMEA\"), SelectItem(\"APAC\", \"APAC\")], null, null, $region))\n" +
+                "total = TextContent(\"Total for \" + $region + \": \" + ($region == \"APAC\" ? 60 : 30))\n", true);
+            Assert.IsNotNull(Find("Total for EMEA: 30"), AllText());
+            Choose("APAC");
+            Assert.IsNotNull(Find("Total for APAC: 60"), AllText());
+        }
+
+        [Test]
+        public void ToAssistantCarriesFormNameAndState()
+        {
+            Stream(FormSample);
             go.GetComponentInChildren<InputField>(true).text = "hello";
-            Choose("30 days");
-            Click("Ask");
+            Click("Later");
             Assert.AreEqual("continue_conversation", last.Type);
-            Assert.AreEqual("Tell me more", last.Message);
-            Assert.AreEqual("30", OpenUIRuntime.ToStr(((Dictionary<string, object>)last.Params)["range"]));
-            // The event is scoped to the form "ask": that form's field, and the page-level Select under its qualified key.
-            Assert.AreEqual("hello", OpenUIRuntime.ToStr(last.FormState["q"]));
-            Assert.AreEqual("ask", last.FormName);
+            Assert.AreEqual("later", last.Message);
+            Assert.AreEqual("hello", OpenUIRuntime.ToStr(last.FormState["title"]), "the form's field value at the time of the click");
+            Assert.AreEqual("create", last.FormName);
         }
 
         [Test]
         public void ResetRestoresDefaults()
         {
             Stream(OpenUIDemo.DefaultSample);
-            Choose("30 days");
-            Click("Reset");
+            SelectTrigger().onClick.Invoke();
+            Click("30 days");
+            Assert.IsNotNull(Find("Showing last 30 days"), AllText());
+            Click("Start over");
             Assert.IsNotNull(Find("Showing last 7 days"), AllText());
         }
 
         [Test]
         public void TabSelectionSurvivesRebuilds()
         {
-            Stream(OpenUIDemo.DefaultSample);
+            r.SetText(
+                "root = Stack([tabs])\n" +
+                "tabs = Tabs([TabItem(\"a\", \"Overview\", [TextContent(\"Everything is on track.\")]), TabItem(\"b\", \"Risks\", [TextContent(\"APAC churn is rising.\")])])\n", true);
             Click("Risks");
-            r.SetText(OpenUIDemo.DefaultSample + "extra = TextContent(\"x\")\n", true);
+            r.SetText(
+                "root = Stack([tabs, extra])\n" +
+                "tabs = Tabs([TabItem(\"a\", \"Overview\", [TextContent(\"Everything is on track.\")]), TabItem(\"b\", \"Risks\", [TextContent(\"APAC churn is rising.\")])])\n" +
+                "extra = TextContent(\"x\")\n", true);
             Assert.IsTrue(Find("APAC churn is rising.").gameObject.activeInHierarchy);
             Assert.IsFalse(Find("Everything is on track.").gameObject.activeInHierarchy);
         }
