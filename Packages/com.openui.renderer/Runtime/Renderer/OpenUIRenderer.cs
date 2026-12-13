@@ -1,4 +1,5 @@
 using System;
+using System.Collections;
 using System.Collections.Generic;
 using System.Linq;
 using UnityEngine;
@@ -75,11 +76,29 @@ namespace OpenUI
                 var child = transform.GetChild(i).gameObject;
                 if (Application.isPlaying) { child.SetActive(false); Destroy(child); } else DestroyImmediate(child);
             }
-            tabCounter = 0; buildDepth = 0; touchedFields.Clear();
+            tabCounter = 0; buildDepth = 0; touchedFields.Clear(); currentForm = null;
+            fieldRules.Clear(); // the FieldInfo components of the previous build are destroyed with it
             try { Build(root, transform); }
             catch (Exception e) { Debug.LogException(e); }
-            foreach (var k in runtime.Form.Keys.Where(k => !touchedFields.Contains(k)).ToList()) runtime.Form.Remove(k); // fields that are no longer on screen
+            runtime.PruneFields(touchedFields); // fields that are no longer on screen
+            // Keep the flat Form map that hosts read in step with the scoped store.
+            runtime.Form.Clear();
+            foreach (var k in touchedFields)
+            {
+                var parts = k.Split(new[] { '\u0001' }, 2);
+                var v = runtime.Field(parts[0], parts[1]);
+                if (v != null) runtime.Form[parts[0].Length == 0 ? parts[1] : parts[0] + "." + parts[1]] = v;
+            }
         }
+
+        /// <summary>Name of the Form being built, or null outside a Form. Children of a Form belong to it.</summary>
+        string currentForm;
+        /// <summary>Validation errors of the last click, by field key ("form\u0001field"); cleared by the next rebuild.</summary>
+        readonly Dictionary<string, string> errors = new Dictionary<string, string>();
+        /// <summary>Live validation errors, by field key, from editing a field. Survives rebuilds so a rebuild does not hide them.</summary>
+        readonly Dictionary<string, string> liveErrors = new Dictionary<string, string>();
+
+        string FKey(string form, string field) => (form ?? "") + "\u0001" + field;
 
         Font Font => font != null ? font : Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf") ?? Resources.GetBuiltinResource<Font>("Arial.ttf");
 
@@ -122,13 +141,15 @@ namespace OpenUI
             return t;
         }
 
-        Button MakeButton(string label, Transform parent, bool primary)
+        // variant: true = primary. destructive gives a red tint.
+        Button MakeButton(string label, Transform parent, bool primary, bool destructive = false)
         {
             var go = NewRect("Button", parent);
-            go.AddComponent<Image>().color = primary ? Blue : new Color(0.85f, 0.85f, 0.88f);
+            var fill = destructive ? new Color(0.85f, 0.2f, 0.2f) : primary ? Blue : new Color(0.85f, 0.85f, 0.88f);
+            go.AddComponent<Image>().color = fill;
             var btn = go.AddComponent<Button>();
             var lt = Label(label, go.transform, fontSize);
-            lt.color = primary ? Color.white : Color.black; lt.alignment = TextAnchor.MiddleCenter;
+            lt.color = primary || destructive ? Color.white : Color.black; lt.alignment = TextAnchor.MiddleCenter;
             var le = go.AddComponent<LayoutElement>(); le.minHeight = fontSize * 2f; le.preferredWidth = Mathf.Max(80, lt.preferredWidth + 24);
             return btn;
         }
@@ -158,9 +179,16 @@ namespace OpenUI
                 {
                     bool card = n.Name == "Card";
                     bool row = S(b, card ? 2 : 1) == "row";
-                    var go = Group(n.Name, parent, row, 8);
-                    if (card) { go.AddComponent<Image>().color = new Color(0.95f, 0.95f, 0.97f); go.GetComponent<HorizontalOrVerticalLayoutGroup>().padding = new RectOffset(12, 12, 12, 12); }
+                    var go = Group(n.Name, parent, row, OpenUIRuntime.GapPixels(S(b, card ? 3 : 2)));
+                    if (card) { go.AddComponent<Image>().color = S(b, 1) == "clear" ? Color.clear : new Color(0.95f, 0.95f, 0.97f); go.GetComponent<HorizontalOrVerticalLayoutGroup>().padding = new RectOffset(12, 12, 12, 12); }
                     Children(P(b, 0), go.transform);
+                    break;
+                }
+                case "Separator":
+                {
+                    var go = NewRect("Separator", parent);
+                    go.AddComponent<Image>().color = new Color(0.85f, 0.85f, 0.88f);
+                    go.AddComponent<LayoutElement>().minHeight = 1;
                     break;
                 }
                 case "CardHeader":
@@ -187,12 +215,16 @@ namespace OpenUI
                 }
                 case "Callout":
                 {
+                    var visible = P(b, 3);
+                    // Callout(variant, title, description, visible?): hidden while a bound $variable is false; auto-hides 3s after it turns true.
+                    if (visible is bool vb && !vb) break;
                     var go = Group("Callout", parent, false, 2);
                     var kind = S(b, 0);
-                    go.AddComponent<Image>().color = kind == "error" ? new Color(1f, 0.88f, 0.88f) : kind == "warning" ? new Color(1f, 0.95f, 0.8f) : kind == "success" ? new Color(0.87f, 0.97f, 0.88f) : new Color(0.88f, 0.93f, 1f);
+                    go.AddComponent<Image>().color = kind == "error" ? new Color(1f, 0.88f, 0.88f) : kind == "warning" ? new Color(1f, 0.95f, 0.8f) : kind == "success" ? new Color(0.87f, 0.97f, 0.88f) : kind == "neutral" ? new Color(0.93f, 0.93f, 0.95f) : new Color(0.88f, 0.93f, 1f);
                     go.GetComponent<HorizontalOrVerticalLayoutGroup>().padding = new RectOffset(10, 10, 8, 8);
                     Label(S(b, 1), go.transform, fontSize, FontStyle.Bold);
                     Label(S(b, 2), go.transform, fontSize - 1);
+                    if (visible is bool && n.Arg(3) != null && n.Arg(3).Kind == NodeKind.StateRef) StartCoroutine(AutoHide(go, n.Arg(3).Name, 3f));
                     break;
                 }
                 case "Buttons":
@@ -205,25 +237,41 @@ namespace OpenUI
                 case "Form":
                 {
                     var go = Group("Form", parent, false, 8);
+                    var outer = currentForm;
+                    currentForm = S(b, 0);
                     Children(P(b, 2), go.transform);
                     Build(P(b, 1), go.transform);
+                    currentForm = outer;
                     break;
                 }
                 case "FormControl":
                 {
                     var go = Group("FormControl", parent, false, 2);
-                    Label(S(b, 0), go.transform, fontSize - 2, FontStyle.Bold);
                     Build(P(b, 1), go.transform);
+                    // The label is added after the input so the field it belongs to is known; sibling order puts it back on top.
+                    var labelText = S(b, 0);
+                    var input = go.transform.childCount > 0 ? go.transform.GetChild(0) : null;
+                    string fieldKey = null, fieldForm = null;
+                    if (input && input.GetComponent<InputField>()) { var fc = input.GetComponent<FieldInfo>(); if (fc != null) { fieldKey = fc.key; fieldForm = fc.form; } }
+                    var required = fieldKey != null && input.GetComponent<FieldInfo>().required;
+                    var lab = Label(required ? labelText + "*" : labelText, go.transform, fontSize - 2, FontStyle.Bold);
+                    lab.transform.SetAsFirstSibling();
                     var hint = S(b, 2);
-                    if (hint.Length > 0) Label(hint, go.transform, fontSize - 3).color = Color.gray;
+                    string err = fieldKey != null && errors.TryGetValue(fieldKey, out var e1) ? e1 : fieldKey != null && liveErrors.TryGetValue(fieldKey, out var e2) ? e2 : null;
+                    if (err != null) { var t = Label("! " + err, go.transform, fontSize - 3); t.color = new Color(0.8f, 0.15f, 0.15f); }
+                    else if (hint.Length > 0) Label(hint, go.transform, fontSize - 3).color = Color.gray;
                     break;
                 }
+                case "TextArea": BuildInput(b, parent, true); break;
                 case "Input": BuildInput(b, parent); break;
                 case "Select": BuildSelect(b, parent); break;
                 case "Table": BuildTable(b, parent); break;
                 case "Tabs": BuildTabs(b, parent); break;
                 case "BarChart": BuildBarChart(b, parent); break;
                 case "LineChart": BuildLineChart(b, parent); break;
+                case "AreaChart": BuildLineChart(b, parent, true); break;
+                case "HorizontalBarChart": BuildHorizontalBars(b, parent); break;
+                case "PieChart": BuildPieChart(b, parent); break;
                 default:
                     Label("[" + n.Name + "]", parent, fontSize - 2).color = Color.red; // component not supported yet
                     break;
@@ -232,15 +280,42 @@ namespace OpenUI
 
         void BuildButton(Bound b, Transform parent)
         {
-            bool primary = S(b, 2) == "primary";
-            var btn = MakeButton(S(b, 0), parent, primary);
+            var variant = S(b, 2);                 // "primary" (also when omitted), "secondary", "tertiary"
+            bool primary = variant.Length == 0 || variant == "primary";
+            var btn = MakeButton(S(b, 0), parent, primary, S(b, 3) == "destructive");
             var actionNode = b.Node.Arg(1);
-            if (actionNode == null) return;
+            var form = b.Scope != null ? b.Scope.FormName : currentForm; // inside @Each the scope carries the form
+            if (form == null) form = currentForm;
             btn.onClick.AddListener(() =>
             {
-                if (runtime.Run(actionNode, b.Scope, Dispatch)) RequestRebuild();
+                // Like the reference: a primary button inside a form validates the form first and does not run when it is invalid.
+                if (primary && form != null && !ValidateForm(form)) { RequestRebuild(); return; }
+                var scope = form != null ? Scope.Form(form) : b.Scope;
+                if (runtime.Run(actionNode, scope, Dispatch, S(b, 0))) RequestRebuild();
             });
         }
+
+        // Validates every field of a form that has rules. Records the errors so the next build shows them.
+        bool ValidateForm(string form)
+        {
+            errors.Clear();
+            foreach (var f in fieldRules.Values)
+            {
+                if (f.form != form || f.rules == null) continue;
+                var message = OpenUIRuntime.Validate(f.rules, OpenUIRuntime.ToStr(runtime.Field(form, f.field)));
+                if (message != null) errors[FKey(form, f.field)] = message;
+            }
+            return errors.Count == 0;
+        }
+
+        /// <summary>A field on screen: its form, name, validation rules, and how to read its current value.</summary>
+        sealed class FieldInfo : MonoBehaviour
+        {
+            public string form, field, key;
+            public Dictionary<string, object> rules;
+            public bool required;
+        }
+        readonly Dictionary<string, FieldInfo> fieldRules = new Dictionary<string, FieldInfo>();
 
         void Dispatch(OpenUIEvent e)
         {
@@ -248,7 +323,7 @@ namespace OpenUI
             if (e.Type == "continue_conversation")
             {
                 OnAssistantMessage?.Invoke(e.Message);
-                OnAction?.Invoke(e.Message, runtime.Form.ToDictionary(kv => kv.Key, kv => OpenUIRuntime.ToStr(kv.Value)));
+                OnAction?.Invoke(e.Message, e.FormState.ToDictionary(kv => kv.Key, kv => OpenUIRuntime.ToStr(kv.Value)));
             }
             else if (e.Type == "open_url")
             {
@@ -259,52 +334,118 @@ namespace OpenUI
             }
         }
 
-        void BuildInput(Bound b, Transform parent)
+        // Input and TextArea share one implementation; `rows` only makes the box taller.
+        void BuildInput(Bound b, Transform parent, bool multiLine = false)
         {
             var go = NewRect("Input", parent);
             go.AddComponent<Image>().color = new Color(0.9f, 0.9f, 0.93f);
             var field = go.AddComponent<InputField>();
+            if (!multiLine)
+            {
+                var type = S(b, 2);
+                if (type == "password") field.contentType = InputField.ContentType.Password;
+                else if (type == "number") field.contentType = InputField.ContentType.DecimalNumber;
+            }
+            if (multiLine) field.lineType = InputField.LineType.MultiLineNewline;
+            // Input(name, placeholder, type, rules, value) and TextArea(name, placeholder, rows, rules, value): rules is 3 and value is 4 in both.
+            const int rulesIndex = 3, valueIndex = 4;
             var ph = Label(S(b, 1), go.transform, fontSize); ph.color = Color.gray; ph.fontStyle = FontStyle.Italic;
             var tx = Label("", go.transform, fontSize);
+            if (multiLine) { tx.alignment = TextAnchor.UpperLeft; tx.horizontalOverflow = HorizontalWrapMode.Wrap; }
             foreach (var t in new[] { ph, tx }) { var r = t.rectTransform; r.anchorMin = Vector2.zero; r.anchorMax = Vector2.one; r.offsetMin = new Vector2(6, 2); r.offsetMax = new Vector2(-6, -2); }
             field.textComponent = tx; field.placeholder = ph;
-            go.AddComponent<LayoutElement>().minHeight = fontSize * 2f;
+            float lines = multiLine ? Mathf.Max(2f, (float)OpenUIRuntime.ToNum(P(b, 2))) : 1f;
+            go.AddComponent<LayoutElement>().minHeight = fontSize * 1.6f * lines;
             var fname = S(b, 0);
-            touchedFields.Add(fname);
-            var bound = b.Node.Arg(4);
+            var form = currentForm;            // captured for the closures below: the field's form never changes
+            var key = FKey(form, fname);
+            touchedFields.Add(key);
+            var rulesNode = b.Node.Arg(rulesIndex);
+            var rules = rulesNode != null && rulesNode.Kind == NodeKind.Object
+                ? rulesNode.Fields.Where(f => !(P2(b, f.Value) is bool pb && !pb) && P2(b, f.Value) != null).ToDictionary(f => f.Key, f => P2(b, f.Value))
+                : null;
+            var info = go.AddComponent<FieldInfo>();
+            info.form = form; info.field = fname; info.key = key; info.rules = rules; info.required = rules != null && rules.ContainsKey("required");
+            fieldRules[key] = info;
+
+            var bound = b.Node.Arg(valueIndex);
             bool isVar = bound != null && bound.Kind == NodeKind.StateRef;
-            var current = isVar ? runtime.GetState(bound.Name) : runtime.Form.TryGetValue(fname, out var typed) ? typed : P(b, 4);
+            var current = isVar ? runtime.GetState(bound.Name) : runtime.Field(form, fname) ?? P(b, valueIndex);
             if (current != null) field.SetTextWithoutNotify(OpenUIRuntime.ToStr(current));
-            runtime.Form[fname] = field.text;
+            runtime.SetField(form, fname, field.text);
             // Typing only records the value; rebuilding on every keystroke would destroy the field being typed in.
-            field.onValueChanged.AddListener(v => { runtime.Form[fname] = v; if (isVar) runtime.State[bound.Name] = v; });
+            field.onValueChanged.AddListener(v =>
+            {
+                runtime.SetField(form, fname, v);
+                if (isVar) runtime.State[bound.Name] = v;
+                if (rules != null) liveErrors.Remove(key); // a change clears the error, as in the reference
+            });
+            // Text fields validate when they lose focus.
+            if (rules != null) field.onEndEdit.AddListener(v =>
+            {
+                var message = OpenUIRuntime.Validate(rules, v);
+                if (message != null) liveErrors[key] = message; else liveErrors.Remove(key);
+                if (isVar || message != null) RequestRebuild(0.25f);
+            });
             // Delayed so a click on a button that took the focus away is not destroyed before its pointer-up.
-            if (isVar) field.onEndEdit.AddListener(_ => RequestRebuild(0.25f));
+            else if (isVar) field.onEndEdit.AddListener(_ => RequestRebuild(0.25f));
         }
 
-        // ponytail: a click-to-cycle button instead of a dropdown popup; swap for a real dropdown if long option lists matter.
+        object P2(Bound b, Node n) => runtime.Eval(n, b.Scope);
+
+        // ponytail: the option list opens below the button inside the renderer's own hierarchy, so it is clipped by a ScrollRect
+        // around the renderer; a list that reaches past the bottom edge needs a canvas-level popup.
         void BuildSelect(Bound b, Transform parent)
         {
             var items = Flat(P(b, 1)).Select(o => o is Bound ob ? new[] { S(ob, 0), ob.Node.Items.Count > 1 ? S(ob, 1) : S(ob, 0) } : new[] { OpenUIRuntime.ToStr(o), OpenUIRuntime.ToStr(o) }).ToList();
             var name = S(b, 0);
-            touchedFields.Add(name);
+            var form = currentForm;
+            var key = FKey(form, name);
+            touchedFields.Add(key);
+            var rulesNode = b.Node.Arg(3);
+            var rules = rulesNode != null && rulesNode.Kind == NodeKind.Object
+                ? rulesNode.Fields.Where(f => !(P2(b, f.Value) is bool pb && !pb) && P2(b, f.Value) != null).ToDictionary(f => f.Key, f => P2(b, f.Value))
+                : null;
+            var infoHolder = NewRect("SelectField", parent);
+            var info = infoHolder.AddComponent<FieldInfo>();
+            info.form = form; info.field = name; info.key = key; info.rules = rules; info.required = rules != null && rules.ContainsKey("required");
+            fieldRules[key] = info;
+            var box = Group("Select", infoHolder.transform, false, 0);
+
             var bound = b.Node.Arg(4);
             bool isVar = bound != null && bound.Kind == NodeKind.StateRef;
-            if (items.Count == 0) { Label(S(b, 2), parent, fontSize).color = Color.gray; return; }
+            if (items.Count == 0) { Label(S(b, 2), box.transform, fontSize).color = Color.gray; return; }
             int cur;
-            if (isVar) { var sv = OpenUIRuntime.ToStr(runtime.GetState(bound.Name)); cur = items.FindIndex(i => i[0] == sv); }
-            else if (runtime.Form.TryGetValue(name, out var fv)) cur = items.FindIndex(i => i[0] == OpenUIRuntime.ToStr(fv));
-            else cur = selectChoice.TryGetValue(name, out var sc) ? sc : 0;
+            if (isVar) cur = items.FindIndex(i => i[0] == OpenUIRuntime.ToStr(runtime.GetState(bound.Name)));
+            else if (runtime.Field(form, name) != null) cur = items.FindIndex(i => i[0] == OpenUIRuntime.ToStr(runtime.Field(form, name)));
+            else cur = selectChoice.TryGetValue(key, out var sc) ? sc : -1;
+            if (cur < 0) cur = items.FindIndex(i => i[0] == OpenUIRuntime.ToStr(P(b, 4)));
             if (cur < 0) cur = 0;
-            runtime.Form[name] = items[cur][0];
-            var btn = MakeButton(items[cur][1] + "  v", parent, false);
-            btn.onClick.AddListener(() =>
+            runtime.SetField(form, name, items[cur][0]);
+
+            var btn = MakeButton(items[cur][1] + "   v", box.transform, false);
+            btn.GetComponent<LayoutElement>().flexibleWidth = 1f;
+            var list = Group("Options", box.transform, false, 0);
+            list.AddComponent<Image>().color = Color.white;
+            list.SetActive(false);
+            for (int i = 0; i < items.Count; i++)
             {
-                int next = (cur + 1) % items.Count;
-                selectChoice[name] = next; runtime.Form[name] = items[next][0];
-                if (isVar) runtime.State[bound.Name] = items[next][0];
-                RequestRebuild();
-            });
+                int idx = i;
+                var opt = MakeButton(items[i][1], list.transform, false);
+                opt.GetComponent<Image>().color = idx == cur ? new Color(0.8f, 0.87f, 1f) : Color.white;
+                var t = opt.GetComponentInChildren<Text>(); t.alignment = TextAnchor.MiddleLeft; t.color = Color.black;
+                opt.GetComponent<LayoutElement>().preferredWidth = -1; opt.GetComponent<LayoutElement>().flexibleWidth = 1f;
+                opt.onClick.AddListener(() =>
+                {
+                    list.SetActive(false);
+                    selectChoice[key] = idx;
+                    runtime.SetField(form, name, items[idx][0]);
+                    if (isVar) runtime.State[bound.Name] = items[idx][0];
+                    if (rules != null) liveErrors.Remove(key);
+                    RequestRebuild();
+                });
+            }
+            btn.onClick.AddListener(() => list.SetActive(!list.activeSelf));
         }
 
         void BuildTable(Bound b, Transform parent)
@@ -347,14 +488,54 @@ namespace OpenUI
             }
         }
 
+        // ---- charts ----
+        static readonly Color[] Palette = { Blue, new Color(0.95f, 0.55f, 0.15f), new Color(0.25f, 0.7f, 0.45f), new Color(0.75f, 0.3f, 0.7f), new Color(0.55f, 0.55f, 0.6f) };
+
         // Negative and non-finite values are drawn as 0 because the charts have no axis below zero.
         static List<double> Numbers(object v) => Flat(v).Select(OpenUIRuntime.ToNum).Select(d => double.IsNaN(d) || double.IsInfinity(d) || d < 0 ? 0 : d).ToList();
 
-        // Draws one polyline per series; points are normalized to the chart rect.
+        // The second argument of every chart: Series(name, values) calls, or bare arrays of numbers.
+        void ReadSeries(object v, List<string> names, List<List<double>> series)
+        {
+            foreach (var s in (v as List<object>) ?? new List<object>())
+            {
+                if (s is Bound sb) { names.Add(S(sb, 0)); series.Add(Numbers(P(sb, 1))); }
+                else if (s is List<object>) { names.Add(""); series.Add(Numbers(s)); }
+            }
+        }
+
+        float Height(Bound b, int index, float fallback)
+        {
+            var h = P(b, index);
+            return h is double d && d > 0 && !double.IsInfinity(d) ? Mathf.Clamp((float)d, 40f, 2000f) : fallback;
+        }
+
+        void AxisLabels(Transform parent, List<string> labels, int size)
+        {
+            var axis = NewRect("Labels", parent);
+            var h = axis.AddComponent<HorizontalLayoutGroup>(); h.childForceExpandWidth = true; h.childControlWidth = h.childControlHeight = true;
+            foreach (var l in labels) Label(l, axis.transform, size).alignment = TextAnchor.UpperCenter;
+        }
+
+        void Legend(Transform parent, List<string> names)
+        {
+            if (!names.Any(x => x.Length > 0)) return;
+            var legend = Group("Legend", parent, true, 12);
+            for (int k = 0; k < names.Count; k++)
+            {
+                if (names[k].Length == 0) continue;
+                var sw = NewRect("Swatch", legend.transform); sw.AddComponent<Image>().color = Palette[k % Palette.Length];
+                var sle = sw.AddComponent<LayoutElement>(); sle.minWidth = sle.preferredWidth = 12; sle.minHeight = sle.preferredHeight = 12;
+                Label(names[k], legend.transform, fontSize - 3);
+            }
+        }
+
+        // A filled shape per series, drawn from points normalised to the rect. `fill` closes the shape down to the baseline.
         sealed class LineGraphic : MaskableGraphic
         {
             public List<List<float>> Lines = new List<List<float>>(); // y values in 0..1
             public Color[] Colors;
+            public bool Fill;
             protected override void OnPopulateMesh(VertexHelper vh)
             {
                 vh.Clear();
@@ -362,12 +543,24 @@ namespace OpenUI
                 for (int s = 0; s < Lines.Count; s++)
                 {
                     var pts = Lines[s];
+                    if (pts.Count == 0) continue;
+                    var c = Colors[s % Colors.Length];
+                    if (Fill)
+                    {
+                        c.a = 0.35f;
+                        int first = vh.currentVertCount;
+                        vh.AddVert(new Vector2(r.xMin, r.yMin), c, Vector2.zero);
+                        for (int i = 0; i < pts.Count; i++) vh.AddVert(new Vector2(r.xMin + r.width * (i + 0.5f) / pts.Count, r.yMin + r.height * pts[i]), c, Vector2.zero);
+                        vh.AddVert(new Vector2(r.xMax, r.yMin), c, Vector2.zero);
+                        for (int i = 0; i < pts.Count; i++) vh.AddTriangle(first, first + 1 + i, first + 2 + i);
+                        c.a = 1f;
+                    }
                     for (int i = 0; i + 1 < pts.Count; i++)
                     {
                         var a = new Vector2(r.xMin + r.width * (i + 0.5f) / pts.Count, r.yMin + r.height * pts[i]);
                         var b = new Vector2(r.xMin + r.width * (i + 1.5f) / pts.Count, r.yMin + r.height * pts[i + 1]);
                         var d = (b - a).normalized; var n = new Vector2(-d.y, d.x) * 1.5f;
-                        int v = vh.currentVertCount; var c = Colors[s % Colors.Length];
+                        int v = vh.currentVertCount;
                         vh.AddVert(a - n, c, Vector2.zero); vh.AddVert(a + n, c, Vector2.zero); vh.AddVert(b + n, c, Vector2.zero); vh.AddVert(b - n, c, Vector2.zero);
                         vh.AddTriangle(v, v + 1, v + 2); vh.AddTriangle(v, v + 2, v + 3);
                     }
@@ -375,55 +568,34 @@ namespace OpenUI
             }
         }
 
-        void BuildLineChart(Bound b, Transform parent)
+        // LineChart(labels, series, variant?, xLabel?, yLabel?, height?) and AreaChart with the same shape.
+        void BuildLineChart(Bound b, Transform parent, bool area = false)
         {
             var labels = Flat(P(b, 0)).Select(OpenUIRuntime.ToStr).ToList();
             var series = new List<List<double>>(); var names = new List<string>();
-            foreach (var s in Flat(P(b, 1)))
-                if (s is Bound sb) { names.Add(S(sb, 0)); series.Add(Numbers(P(sb, 1))); }
-                else if (s is List<object> arr) { names.Add(""); series.Add(Numbers(arr)); }
+            ReadSeries(P(b, 1), names, series);
             if (labels.Count == 0 || series.Count == 0) return;
             double max = Math.Max(1e-9, series.SelectMany(x => x).DefaultIfEmpty(0).Max());
-            var palette = new[] { Blue, new Color(0.95f, 0.55f, 0.15f), new Color(0.25f, 0.7f, 0.45f), new Color(0.75f, 0.3f, 0.7f) };
-            var col = Group("LineChart", parent, false, 2);
-            var area = NewRect("Plot", col.transform);
-            area.AddComponent<CanvasRenderer>();
-            var g = area.AddComponent<LineGraphic>(); g.raycastTarget = false; g.Colors = palette;
+            var col = Group(area ? "AreaChart" : "LineChart", parent, false, 2);
+            var plot = NewRect("Plot", col.transform);
+            plot.AddComponent<CanvasRenderer>();
+            var g = plot.AddComponent<LineGraphic>(); g.raycastTarget = false; g.Colors = Palette; g.Fill = area;
             g.Lines = series.Select(sr => sr.Select(v => (float)(v / max)).ToList()).ToList();
-            area.AddComponent<LayoutElement>().minHeight = 160;
-            var axis = NewRect("Labels", col.transform);
-            var h = axis.AddComponent<HorizontalLayoutGroup>(); h.childForceExpandWidth = true; h.childControlWidth = h.childControlHeight = true;
-            foreach (var l in labels) Label(l, axis.transform, fontSize - 3).alignment = TextAnchor.UpperCenter;
-            if (names.Any(x => x.Length > 0))
-            {
-                var legend = Group("Legend", col.transform, true, 12);
-                for (int k = 0; k < names.Count; k++)
-                {
-                    var sw = NewRect("Swatch", legend.transform); sw.AddComponent<Image>().color = palette[k % palette.Length];
-                    var sle = sw.AddComponent<LayoutElement>(); sle.minWidth = sle.preferredWidth = 12; sle.minHeight = sle.preferredHeight = 12;
-                    Label(names[k], legend.transform, fontSize - 3);
-                }
-            }
+            plot.AddComponent<LayoutElement>().minHeight = Height(b, 5, 160);
+            AxisLabels(col.transform, labels, fontSize - 3);
+            Legend(col.transform, names);
         }
 
         void BuildBarChart(Bound b, Transform parent)
         {
             var labels = Flat(P(b, 0)).Select(OpenUIRuntime.ToStr).ToList();
-            var series = new List<List<double>>();
-            var names = new List<string>();
-            foreach (var s in Flat(P(b, 1)))
-            {
-                // Series(category, values) or a bare array of numbers
-                if (s is Bound sb) { names.Add(S(sb, 0)); series.Add(Numbers(P(sb, 1))); }
-                else if (s is double) { }
-            }
-            if (P(b, 1) is List<object> rawSeries && rawSeries.Count > 0 && rawSeries.All(x => x is List<object>))
-                foreach (var arr in rawSeries) { names.Add(""); series.Add(Numbers(arr)); }
+            var series = new List<List<double>>(); var names = new List<string>();
+            ReadSeries(P(b, 1), names, series);
             if (labels.Count == 0 || series.Count == 0) return;
-            double max = Math.Max(1e-9, series.SelectMany(x => x).DefaultIfEmpty(0).Max());
-            var hv = P(b, 5);
-            float height = hv is double hd ? (float)hd : 180f;
-            var palette = new[] { Blue, new Color(0.95f, 0.55f, 0.15f), new Color(0.25f, 0.7f, 0.45f), new Color(0.75f, 0.3f, 0.7f) };
+            bool stacked = S(b, 2) == "stacked";
+            var totals = labels.Select((_, i) => series.Sum(sr => i < sr.Count ? sr[i] : 0)).ToList();
+            double max = Math.Max(1e-9, stacked ? totals.Max() : series.SelectMany(x => x).DefaultIfEmpty(0).Max());
+            float height = Height(b, 5, 120);
             var chart = NewRect("BarChart", parent);
             var row = chart.AddComponent<HorizontalLayoutGroup>();
             row.spacing = 10; row.childControlWidth = row.childControlHeight = true; row.childForceExpandHeight = true; row.childForceExpandWidth = true;
@@ -433,27 +605,115 @@ namespace OpenUI
                 var col = NewRect("Group", chart.transform);
                 var v = col.AddComponent<VerticalLayoutGroup>(); v.childControlWidth = v.childControlHeight = true; v.childForceExpandHeight = false; v.childForceExpandWidth = true;
                 var bars = NewRect("Bars", col.transform);
-                var h = bars.AddComponent<HorizontalLayoutGroup>(); h.childAlignment = TextAnchor.LowerCenter; h.spacing = 2; h.childControlWidth = h.childControlHeight = false; h.childForceExpandWidth = false; h.childForceExpandHeight = false;
+                var h = bars.AddComponent<HorizontalLayoutGroup>(); h.childAlignment = TextAnchor.LowerCenter; h.spacing = 2;
+                h.childControlWidth = h.childControlHeight = false; h.childForceExpandWidth = false; h.childForceExpandHeight = false;
                 bars.AddComponent<LayoutElement>().minHeight = height;
                 for (int k = 0; k < series.Count; k++)
                 {
                     double val = i < series[k].Count ? series[k][i] : 0;
                     var bar = NewRect("Bar", bars.transform);
-                    bar.AddComponent<Image>().color = palette[k % palette.Length];
-                    bar.GetComponent<RectTransform>().sizeDelta = new Vector2(24, Mathf.Max(1f, (float)(val / max) * height));
+                    bar.AddComponent<Image>().color = Palette[k % Palette.Length];
+                    if (stacked)
+                    {
+                        // Stack upwards: the bar sits on the sum of the series below it.
+                        double below = 0; for (int m = 0; m < k; m++) below += i < series[m].Count ? series[m][i] : 0;
+                        var rt = bar.GetComponent<RectTransform>();
+                        rt.sizeDelta = new Vector2(36, (float)(val / max) * height);
+                        rt.anchorMin = rt.anchorMax = new Vector2(0.5f, 0); rt.pivot = new Vector2(0.5f, 0);
+                        rt.anchoredPosition = new Vector2(0, (float)(below / max) * height);
+                    }
+                    else bar.GetComponent<RectTransform>().sizeDelta = new Vector2(24, Mathf.Max(1f, (float)(val / max) * height));
                 }
                 var lt = Label(labels[i], col.transform, fontSize - 3); lt.alignment = TextAnchor.UpperCenter;
             }
-            if (names.Any(x => x.Length > 0))
+            Legend(parent, names);
+        }
+
+        // HorizontalBarChart(labels, series, variant?, xLabel?, yLabel?): one row per label, bars growing to the right.
+        void BuildHorizontalBars(Bound b, Transform parent)
+        {
+            var labels = Flat(P(b, 0)).Select(OpenUIRuntime.ToStr).ToList();
+            var series = new List<List<double>>(); var names = new List<string>();
+            ReadSeries(P(b, 1), names, series);
+            if (labels.Count == 0 || series.Count == 0) return;
+            bool stacked = S(b, 2) == "stacked";
+            var totals = labels.Select((_, i) => series.Sum(sr => i < sr.Count ? sr[i] : 0)).ToList();
+            double max = Math.Max(1e-9, stacked ? totals.Max() : series.SelectMany(x => x).DefaultIfEmpty(0).Max());
+            float rowHeight = 22f;
+            var chart = Group("HorizontalBarChart", parent, false, 4);
+            var grid = NewRect("Rows", chart.transform);
+            var rows = grid.AddComponent<VerticalLayoutGroup>(); rows.spacing = 6; rows.childControlWidth = rows.childControlHeight = true; rows.childForceExpandHeight = false;
+            for (int i = 0; i < labels.Count; i++)
             {
-                var legend = Group("Legend", parent, true, 12);
-                for (int k = 0; k < names.Count; k++)
+                var line = NewRect("Row", grid.transform);
+                var lr = line.AddComponent<HorizontalLayoutGroup>(); lr.spacing = 8; lr.childControlHeight = true; lr.childForceExpandHeight = false;
+                var lt = Label(labels[i], line.transform, fontSize - 3); lt.alignment = TextAnchor.MiddleLeft;
+                lt.rectTransform.sizeDelta = new Vector2(110, rowHeight);
+                var track = NewRect("Track", line.transform);
+                var tr = track.AddComponent<HorizontalLayoutGroup>(); tr.spacing = 2; tr.childAlignment = TextAnchor.MiddleLeft; tr.childControlWidth = tr.childControlHeight = false; tr.childForceExpandWidth = false;
+                track.AddComponent<LayoutElement>().minHeight = rowHeight;
+                float width = 420f;
+                for (int k = 0; k < series.Count; k++)
                 {
-                    var sw = NewRect("Swatch", legend.transform); sw.AddComponent<Image>().color = palette[k % palette.Length];
-                    var sle = sw.AddComponent<LayoutElement>(); sle.minWidth = sle.preferredWidth = 12; sle.minHeight = sle.preferredHeight = 12;
-                    Label(names[k], legend.transform, fontSize - 3);
+                    double val = i < series[k].Count ? series[k][i] : 0;
+                    var bar = NewRect("Bar", track.transform);
+                    bar.AddComponent<Image>().color = Palette[k % Palette.Length];
+                    bar.GetComponent<RectTransform>().sizeDelta = new Vector2(Mathf.Max(1f, (float)(val / max) * width), rowHeight);
                 }
+                var valText = Label(OpenUIRuntime.ToStr(totals[i]), line.transform, fontSize - 4); valText.alignment = TextAnchor.MiddleLeft;
             }
+            Legend(chart.transform, names);
+        }
+
+        // PieChart(labels, values, variant?, appearance?): one filled Image per slice. "donut" covers the centre with a disc.
+        void BuildPieChart(Bound b, Transform parent)
+        {
+            var labels = Flat(P(b, 0)).Select(OpenUIRuntime.ToStr).ToList();
+            var values = Flat(P(b, 1)).Select(OpenUIRuntime.ToNum).Select(d => double.IsNaN(d) || double.IsInfinity(d) || d < 0 ? 0 : d).ToList();
+            if (labels.Count == 0 || values.Count == 0 || values.All(v => v <= 0)) return;
+            bool donut = S(b, 2) == "donut";
+            const float size = 150f;
+            double total = values.Sum();
+            var body = Group("PieChart", parent, true, 16);
+            var pie = NewRect("Pie", body.transform);
+            var pieLe = pie.AddComponent<LayoutElement>(); pieLe.minWidth = pieLe.preferredWidth = size; pieLe.minHeight = pieLe.preferredHeight = size;
+            pieLe.flexibleWidth = pieLe.flexibleHeight = 0;
+            float turn = 0f; // degrees already used, clockwise from the top
+            for (int i = 0; i < labels.Count && i < values.Count; i++)
+            {
+                if (values[i] <= 0) continue;
+                var slice = NewRect("Slice", pie.transform);
+                var srt = slice.GetComponent<RectTransform>();
+                srt.anchorMin = srt.anchorMax = new Vector2(0.5f, 0.5f); srt.sizeDelta = new Vector2(size, size); srt.pivot = new Vector2(0.5f, 0.5f);
+                srt.localEulerAngles = new Vector3(0, 0, -turn);
+                var img = slice.AddComponent<Image>(); img.color = Palette[i % Palette.Length]; img.raycastTarget = false;
+                img.type = Image.Type.Filled; img.fillMethod = Image.FillMethod.Radial360; img.fillOrigin = 1; img.fillClockwise = true;
+                img.fillAmount = (float)(values[i] / total);
+                turn += (float)(values[i] / total) * 360f;
+            }
+            if (donut)
+            {
+                var hole = NewRect("Hole", pie.transform);
+                var hrt = hole.GetComponent<RectTransform>();
+                hrt.anchorMin = hrt.anchorMax = new Vector2(0.5f, 0.5f); hrt.sizeDelta = new Vector2(size * 0.56f, size * 0.56f); hrt.pivot = new Vector2(0.5f, 0.5f);
+                hole.AddComponent<Image>().color = Color.white;
+            }
+            var legend = Group("Legend", body.transform, false, 3);
+            for (int i = 0; i < labels.Count && i < values.Count; i++)
+            {
+                var entry = Group("Entry", legend.transform, true, 6);
+                var sw = NewRect("Swatch", entry.transform); sw.AddComponent<Image>().color = Palette[i % Palette.Length];
+                var sle = sw.AddComponent<LayoutElement>(); sle.minWidth = sle.preferredWidth = 10; sle.minHeight = sle.preferredHeight = 10;
+                // "P0" adds a culture-dependent space before the percent sign; format the number explicitly instead.
+                Label(labels[i] + "   " + Mathf.RoundToInt((float)(values[i] / total) * 100) + "%", entry.transform, fontSize - 3);
+            }
+        }
+
+        // A Callout bound to a $variable hides itself `seconds` after it becomes visible.
+        IEnumerator AutoHide(GameObject go, string stateName, float seconds)
+        {
+            yield return new WaitForSeconds(seconds);
+            if (go != null && runtime.GetState(stateName) is bool v && v) { runtime.State[stateName] = false; RequestRebuild(); }
         }
     }
 }

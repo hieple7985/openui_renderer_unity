@@ -53,7 +53,7 @@ S(rt5,"total"); A(fetches==1,"first fetch");
 A(rt5.Run(rt5.Defs["go"],null,null),"successful mutation is dirty"); S(rt5,"total"); A(fetches==2,"mutation refreshed queries");
 var rt6=Load("usage = Query(\"get\", {}, {rows: []})\nm = Mutation(\"save\", {})\ngo = Action([@Run(m), @Set($x, 1)])\n$x = 0\ntotal = @Count(usage.rows)\n");
 rt6.ToolProvider=(t,a)=>{if(t=="save")throw new Exception("fail");return null;};
-A(!rt6.Run(rt6.Defs["go"],null,null)&&OpenUIRuntime.ToNum(rt6.GetState("x"))==0,"failed mutation stops later steps and is not dirty");
+A(rt6.Run(rt6.Defs["go"],null,null)&&OpenUIRuntime.ToNum(rt6.GetState("x"))==0,"failed mutation stops later steps and rebuilds so the error callout can show");
 // query failure falls back to defaults and is cached; nested args do not collide
 int boom=0; var rt7=Load("usage = Query(\"get\", {f: {a: $a}}, {rows: [9]})\n$a = 1\ntotal = @Sum(usage.rows)\n");
 rt7.ToolProvider=(t,a)=>{boom++;throw new Exception("x");};

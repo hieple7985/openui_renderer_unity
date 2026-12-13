@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
 using System.Text;
+using System.Text.RegularExpressions;
 
 namespace OpenUI
 {
@@ -41,7 +42,8 @@ namespace OpenUI
         public Dictionary<string, Node> Defs = new Dictionary<string, Node>();
         readonly Dictionary<string, object> defaults = new Dictionary<string, object>();
         public readonly Dictionary<string, object> State = new Dictionary<string, object>();   // user-changed $variables
-        public readonly Dictionary<string, object> Form = new Dictionary<string, object>();    // Input/Select values by field name
+        public readonly Dictionary<string, object> Form = new Dictionary<string, object>();    // kept for hosts that read it: page-level field values
+        readonly Dictionary<string, Dictionary<string, object>> mutations = new Dictionary<string, Dictionary<string, object>>(); // by statement name
 
         /// <summary>Called for Query/Mutation tools. Must be synchronous; throw to signal failure.</summary>
         public Func<string, Dictionary<string, object>, object> ToolProvider;
@@ -88,6 +90,8 @@ namespace OpenUI
                     if (sc != null && sc.TryGet(n.Name, out var lv)) return lv;
                     if (!Defs.TryGetValue(n.Name, out var def)) return null; // not streamed in yet
                     if (def.Kind == NodeKind.Call && def.Name == "Query") return QueryValue(def, sc);
+                    if (def.Kind == NodeKind.Call && def.Name == "Mutation")
+                        return mutations.TryGetValue(n.Name, out var m) ? m : new Dictionary<string, object> { { "status", "idle" } };
                     return Eval(def, null);
                 }
                 case NodeKind.Member: return Get(Eval(n.Items[0], sc), n.Name);
@@ -188,12 +192,99 @@ namespace OpenUI
             return null;
         }
 
-        // ---- form scope, validation and layout tokens: filled in by the spec-gap work ----
-        public void SetField(string form, string field, string value) { }
-        public object Field(string form, string field) => null;
-        public static Dictionary<string, object> ParseRules(string rules) => null;
-        public static string Validate(Dictionary<string, object> rules, string value) => null;
-        public static float GapPixels(string token) => 0f;
+        // ---- form scope ----
+        // Field values live under their form name (null for page-level fields), so two forms can share a field name.
+        readonly Dictionary<string, Dictionary<string, string>> fields = new Dictionary<string, Dictionary<string, string>>();
+
+        public void SetField(string form, string field, string value)
+        {
+            if (!fields.TryGetValue(form ?? "", out var f)) fields[form ?? ""] = f = new Dictionary<string, string>();
+            f[field] = value;
+        }
+
+        public object Field(string form, string field)
+            => fields.TryGetValue(form ?? "", out var f) && f.TryGetValue(field, out var v) ? v : null;
+
+        /// <summary>Removes the values of fields that are no longer on screen. Keys are "form\u0001field".</summary>
+        public void PruneFields(IEnumerable<string> liveKeys)
+        {
+            var keep = new HashSet<string>(liveKeys);
+            foreach (var form in fields.Keys.ToList())
+            {
+                foreach (var field in fields[form].Keys.ToList()) if (!keep.Contains(form + "\u0001" + field)) fields[form].Remove(field);
+                if (fields[form].Count == 0) fields.Remove(form);
+            }
+        }
+
+        public string FieldKey(string form, string field) => (form ?? "") + "\u0001" + field;
+
+        // ---- validation ----
+        static readonly Regex EmailPattern = new Regex(@"^[^\s@]+@[^\s@]+\.[^\s@]+$", RegexOptions.Compiled);
+
+        /// <summary>Parses a rules object literal such as `{required: true, minLength: 2}`. Keys with a false or null value are dropped.</summary>
+        public static Dictionary<string, object> ParseRules(string rules)
+        {
+            var defs = OpenUILang.Parse("r = " + rules, out _);
+            Node n;
+            if (!defs.TryGetValue("r", out n) || n.Kind != NodeKind.Object) return new Dictionary<string, object>();
+            var d = new Dictionary<string, object>();
+            foreach (var f in n.Fields)
+            {
+                var v = new OpenUIRuntime().Eval(f.Value, null);
+                if (v == null || (v is bool b && !b)) continue;
+                d[f.Key] = v;
+            }
+            return d;
+        }
+
+        /// <summary>
+        /// Returns the message of the first rule the value fails, or null. Rules run in key order; every rule except `required`
+        /// passes an empty value. The messages are the reference renderer's.
+        /// </summary>
+        public static string Validate(Dictionary<string, object> rules, string value)
+        {
+            if (rules == null) return null;
+            bool empty = string.IsNullOrEmpty(value);
+            foreach (var kv in rules)
+            {
+                double n;
+                switch (kv.Key)
+                {
+                    case "required": if (empty) return "This field is required"; break;
+                    case "email": if (!empty && !EmailPattern.IsMatch(value)) return "Please enter a valid email"; break;
+                    case "url":
+                        if (!empty && !Uri.TryCreate(value, UriKind.Absolute, out var u)) return "Please enter a valid URL";
+                        break;
+                    case "numeric": if (!empty && !double.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out n)) return "Must be a number"; break;
+                    case "min": if (!empty && ToNum(value) < ToNum(kv.Value)) return "Must be at least " + ToStr(kv.Value); break;
+                    case "max": if (!empty && ToNum(value) > ToNum(kv.Value)) return "Must be no more than " + ToStr(kv.Value); break;
+                    case "minLength": if (!empty && value.Length < ToNum(kv.Value)) return "Must be at least " + ToStr(kv.Value) + " characters"; break;
+                    case "maxLength": if (!empty && value.Length > ToNum(kv.Value)) return "Must be no more than " + ToStr(kv.Value) + " characters"; break;
+                    case "pattern":
+                        if (empty) break;
+                        try { if (!Regex.IsMatch(value, kv.Value.ToString())) return "Invalid format"; }
+                        catch (ArgumentException) { /* an invalid pattern passes, as in the reference */ }
+                        break;
+                }
+            }
+            return null;
+        }
+
+        // ---- layout tokens ----
+        public static float GapPixels(string token)
+        {
+            switch (token)
+            {
+                case "none": return 0f;
+                case "xs": return 4f;
+                case "s": return 8f;
+                case "m": return 12f;
+                case "l": return 16f;
+                case "xl": return 24f;
+                case "2xl": return 32f;
+                default: return 8f;
+            }
+        }
 
         static List<object> AsList(object v) => v as List<object> ?? new List<object>();
 
@@ -280,13 +371,25 @@ namespace OpenUI
         }
 
         // ---- actions ----
-        /// <summary>Runs an action expression (Action([...]) or a single @call). Returns true when the UI must be rebuilt.</summary>
-        public bool Run(Node action, Scope sc, Action<OpenUIEvent> emit)
+        /// <summary>
+        /// Runs an action expression (Action([...]) or a single @call). Returns true when the UI must be rebuilt.
+        /// `formName` is the form the click happened in, or null at page level; it scopes the form state sent with each event.
+        /// An action with no steps (a button without an action) sends its label to the assistant, like the reference renderer.
+        /// </summary>
+        public bool Run(Node action, Scope sc, Action<OpenUIEvent> emit, string label = null)
         {
             var steps = new List<Node>();
             Collect(action, steps, 0);
             var host = emit;
             emit = e => { try { host?.Invoke(e); } catch (Exception) { /* a faulty host handler must not abort the remaining steps */ } };
+            var form = sc?.FormName;
+            if (steps.Count == 0)
+            {
+                // No action and an empty Action([]) differ: only the first sends a message.
+                if (action != null && action.Kind == NodeKind.Call && action.Name == "Action") return false;
+                emit?.Invoke(new OpenUIEvent { Type = "continue_conversation", Message = label, Params = new Dictionary<string, object>(), FormState = Snapshot(form), FormName = form });
+                return false;
+            }
             bool dirty = false;
             foreach (var st in steps)
             {
@@ -300,24 +403,37 @@ namespace OpenUI
                         foreach (var r in st.Items) if (r.Kind == NodeKind.StateRef) { State.Remove(r.Name); dirty = true; }
                         break;
                     case "ToAssistant":
-                        emit?.Invoke(new OpenUIEvent { Type = "continue_conversation", Message = ToStr(Eval(st.Arg(0), sc)), Params = Eval(st.Arg(1), sc), FormState = Snapshot() });
+                        emit?.Invoke(new OpenUIEvent { Type = "continue_conversation", Message = ToStr(Eval(st.Arg(0), sc)), Params = Eval(st.Arg(1), sc) ?? new Dictionary<string, object>(), FormState = Snapshot(form), FormName = form });
                         break;
                     case "OpenUrl":
-                        emit?.Invoke(new OpenUIEvent { Type = "open_url", Params = ToStr(Eval(st.Arg(0), sc)), FormState = Snapshot() });
+                        emit?.Invoke(new OpenUIEvent { Type = "open_url", Params = ToStr(Eval(st.Arg(0), sc)), FormState = Snapshot(form), FormName = form });
                         break;
                     case "Run":
                     {
                         if (st.Arg(0)?.Kind != NodeKind.Ref || !Defs.TryGetValue(st.Arg(0).Name, out var target) || target.Kind != NodeKind.Call) break;
                         if (target.Name == "Query") { queryCache.Clear(); dirty = true; }
-                        else if (target.Name == "Mutation" && ToolProvider != null)
+                        else if (target.Name == "Mutation")
                         {
-                            try { ToolProvider(ToStr(Eval(target.Arg(0), sc)), Eval(target.Arg(1), sc) as Dictionary<string, object> ?? new Dictionary<string, object>()); queryCache.Clear(); dirty = true; }
-                            catch (Exception) { return dirty; } // a failed mutation stops the remaining steps
+                            if (ToolProvider == null) return dirty; // nothing can run: later steps are skipped, the result stays idle
+                            // The result stays until the next run, so `m.status == "error"` keeps being true after a failure.
+                            mutations[st.Arg(0).Name] = new Dictionary<string, object> { { "status", "loading" } };
+                            try
+                            {
+                                var data = ToolProvider(ToStr(Eval(target.Arg(0), sc)), Eval(target.Arg(1), sc) as Dictionary<string, object> ?? new Dictionary<string, object>());
+                                mutations[st.Arg(0).Name] = new Dictionary<string, object> { { "status", "success" }, { "data", Normalize(data) } };
+                                queryCache.Clear(); dirty = true;
+                            }
+                            catch (Exception e)
+                            {
+                                mutations[st.Arg(0).Name] = new Dictionary<string, object> { { "status", "error" }, { "error", e.Message } };
+                                dirty = true; // the UI shows the error callout
+                                return dirty; // a failed mutation stops the remaining steps
+                            }
                         }
                         break;
                     }
                     default:
-                        emit?.Invoke(new OpenUIEvent { Type = name, Params = st.Items.Select(x => Eval(x, sc)).ToList(), FormState = Snapshot() });
+                        emit?.Invoke(new OpenUIEvent { Type = name, Params = st.Items.Select(x => Eval(x, sc)).ToList(), FormState = Snapshot(form), FormName = form });
                         break;
                 }
             }
@@ -333,9 +449,29 @@ namespace OpenUI
             else if (n.Name[0] == '@') steps.Add(n);
         }
 
-        Dictionary<string, object> Snapshot()
+        // Tool results arrive as plain C# values; convert them once so lists, objects and numbers are usable by expressions.
+        static object Normalize(object v)
         {
-            var d = new Dictionary<string, object>(Form);
+            if (v == null || v is string || v is bool || v is double) return v;
+            if (v is System.Collections.IList l) return l.Cast<object>().Select(Normalize).ToList();
+            if (v is System.Collections.IDictionary d) return d.Keys.Cast<object>().ToDictionary(k => ToStr(k), k => Normalize(d[k]));
+            try { return System.Convert.ToDouble(v, CultureInfo.InvariantCulture); } catch (Exception) { return v.ToString(); }
+        }
+
+        /// <summary>
+        /// The state sent with an event. Inside a form it holds that form's field values under their names.
+        /// Outside a form it is the whole store: `$variables` plus every field, with the key "form.field" for form fields.
+        /// </summary>
+        Dictionary<string, object> Snapshot(string formName)
+        {
+            var d = new Dictionary<string, object>();
+            if (formName != null)
+            {
+                if (fields.TryGetValue(formName, out var f)) foreach (var kv in f) d[kv.Key] = kv.Value;
+                return d;
+            }
+            foreach (var fm in fields)
+                foreach (var kv in fm.Value) d[fm.Key.Length == 0 ? kv.Key : fm.Key + "." + kv.Key] = kv.Value;
             foreach (var kv in defaults) d["$" + kv.Key] = GetState(kv.Key);
             return d;
         }
