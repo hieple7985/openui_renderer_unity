@@ -76,13 +76,13 @@ context: []
 ## Tasks & Acceptance
 
 **Execution:**
-- [ ] `Runtime/Parser/OpenUILang.cs` -- strip comments, add single-quoted strings, index access, ternary continuation across lines, fence and marker extraction -- G-01 to G-05
-- [ ] `Runtime/Parser/OpenUIRuntime.cs` -- index evaluation, mutation results with status, form names in state and events, validation rules and messages, gap tokens -- R-01 to R-08
-- [ ] `Runtime/Renderer/OpenUIRenderer.cs` -- action-less buttons, validation before dispatch, error text in FormControl, form scope, new components -- R-03 to R-07, C-01 to C-06
-- [ ] `Runtime/OpenUIDemo.cs` -- reorder and compact the sample; add a validation example and a query-backed table -- D-01, D-02
-- [ ] `tests/ParserCheck/Program.cs` -- one assertion per matrix row that runs without Unity -- G-01 to G-05, R-01, R-04 to R-07
-- [ ] `Packages/com.openui.renderer/Tests/Editor/OpenUIRendererTests.cs` -- one test per renderer row -- R-02, R-03, R-05, C-01 to C-06, D-01
-- [ ] `README.md`, `docs/bmad-review.md` -- coverage table and known gaps
+- [x] `Runtime/Parser/OpenUILang.cs` -- strip comments, add single-quoted strings, index access, ternary continuation across lines, fence and marker extraction -- G-01 to G-05
+- [x] `Runtime/Parser/OpenUIRuntime.cs` -- index evaluation, mutation results with status, form names in state and events, validation rules and messages, gap tokens -- R-01 to R-08
+- [x] `Runtime/Renderer/OpenUIRenderer.cs` -- action-less buttons, validation before dispatch, error text in FormControl, form scope, new components -- R-03 to R-07, C-01 to C-06
+- [x] `Runtime/OpenUIDemo.cs` -- reorder and compact the sample; add a validation example and a query-backed table -- D-01, D-02
+- [x] `tests/ParserCheck/Program.cs` -- one assertion per matrix row that runs without Unity -- G-01 to G-05, R-01, R-04 to R-07
+- [x] `Packages/com.openui.renderer/Tests/Editor/OpenUIRendererTests.cs` -- one test per renderer row -- R-02, R-03, R-05, C-01 to C-06, D-01
+- [x] `README.md`, `docs/bmad-review.md` -- coverage table and known gaps
 
 **Acceptance Criteria:**
 - A-01: WHEN `ParserCheck` runs, it shall exit 0 and every matrix row G-01 to G-05 and R-01, R-04 to R-07 shall have an assertion that failed before the change.
@@ -98,6 +98,13 @@ Planned without the interactive approval step: the user asked for unattended wor
 ## Plan Change Log
 
 ## Review Triage Log
+
+Second review (adversarial, edge-case-hunter, verification-gap), 2026-12-13:
+- Fixed (66891b8): Callout auto-hide timer restarted on every rebuild; now one timer per bound variable.
+- Fixed (22f693e): stale edit error stayed after its field was removed or lost its rules.
+- Fixed (ae55592): last streamed line accepted before its newline, so a statement could change shape; `\'` ended a single-quoted string early. Hosts sending one statement per chunk pass `complete: true` on the last chunk.
+- Added checks: parse leaves no state behind; unclosed-bracket statement never accepted; fence/marker precedence, ternary arms, comment arrival, single-quote escapes.
+- Left alone: see "Known and left alone" in `docs/bmad-review.md`.
 
 ## Design Notes
 
