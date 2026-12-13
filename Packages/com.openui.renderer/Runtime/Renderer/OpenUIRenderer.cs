@@ -217,14 +217,19 @@ namespace OpenUI
                 {
                     var visible = P(b, 3);
                     // Callout(variant, title, description, visible?): hidden while a bound $variable is false; auto-hides 3s after it turns true.
-                    if (visible is bool vb && !vb) break;
+                    if (visible is bool vb && !vb)
+                    {
+                        // Hidden again: whatever timer was pending for this variable no longer applies.
+                        if (n.Arg(3) != null && n.Arg(3).Kind == NodeKind.StateRef) StopAutoHide(n.Arg(3).Name);
+                        break;
+                    }
                     var go = Group("Callout", parent, false, 2);
                     var kind = S(b, 0);
                     go.AddComponent<Image>().color = kind == "error" ? new Color(1f, 0.88f, 0.88f) : kind == "warning" ? new Color(1f, 0.95f, 0.8f) : kind == "success" ? new Color(0.87f, 0.97f, 0.88f) : kind == "neutral" ? new Color(0.93f, 0.93f, 0.95f) : new Color(0.88f, 0.93f, 1f);
                     go.GetComponent<HorizontalOrVerticalLayoutGroup>().padding = new RectOffset(10, 10, 8, 8);
                     Label(S(b, 1), go.transform, fontSize, FontStyle.Bold);
                     Label(S(b, 2), go.transform, fontSize - 1);
-                    if (visible is bool && n.Arg(3) != null && n.Arg(3).Kind == NodeKind.StateRef) StartCoroutine(AutoHide(go, n.Arg(3).Name, 3f));
+                    if (visible is bool && n.Arg(3) != null && n.Arg(3).Kind == NodeKind.StateRef) StartAutoHide(n.Arg(3).Name);
                     break;
                 }
                 case "Buttons":
@@ -737,11 +742,29 @@ namespace OpenUI
             }
         }
 
-        // A Callout bound to a $variable hides itself `seconds` after it becomes visible.
-        IEnumerator AutoHide(GameObject go, string stateName, float seconds)
+        // One auto-hide timer per $variable. The UI is rebuilt many times while a callout is visible (every streamed chunk), so the
+        // timer must start once per false -> true change, not once per build; a new change replaces the pending timer.
+        readonly Dictionary<string, Coroutine> autoHideTimers = new Dictionary<string, Coroutine>();
+
+        void StartAutoHide(string stateName)
+        {
+            if (autoHideTimers.ContainsKey(stateName)) return;
+            if (!Application.isPlaying) return; // edit-mode tests have no frame loop; the callout then stays until the variable changes
+            autoHideTimers[stateName] = StartCoroutine(AutoHide(stateName, 3f));
+        }
+
+        void StopAutoHide(string stateName)
+        {
+            if (!autoHideTimers.TryGetValue(stateName, out var timer)) return;
+            StopCoroutine(timer);
+            autoHideTimers.Remove(stateName);
+        }
+
+        IEnumerator AutoHide(string stateName, float seconds)
         {
             yield return new WaitForSeconds(seconds);
-            if (go != null && runtime.GetState(stateName) is bool v && v) { runtime.State[stateName] = false; RequestRebuild(); }
+            autoHideTimers.Remove(stateName);
+            if (runtime.GetState(stateName) is bool v && v) { runtime.State[stateName] = false; RequestRebuild(); }
         }
     }
 }
