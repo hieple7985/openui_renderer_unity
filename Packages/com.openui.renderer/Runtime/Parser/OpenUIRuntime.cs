@@ -14,6 +14,9 @@ namespace OpenUI
         readonly Dictionary<string, object> vars = new Dictionary<string, object>();
         readonly Scope parent;
         public Scope(Scope parent = null) { this.parent = parent; }
+        /// <summary>The form a component sits in, or null at page level.</summary>
+        public string FormName;
+        public static Scope Form(string name) => new Scope(null) { FormName = name };
         public void Set(string k, object v) { vars[k] = v; }
         public bool TryGet(string k, out object v)
         {
@@ -29,6 +32,7 @@ namespace OpenUI
         public string Message;                       // @ToAssistant message
         public object Params;                        // ToAssistant context, the url, or the positional args of a custom action
         public Dictionary<string, object> FormState; // current Input/Select values and $variables
+        public string FormName;                      // the form the action was triggered from, or null
     }
 
     /// <summary>Evaluates OpenUI Lang expressions, holds $variable state, and runs actions. No Unity dependencies.</summary>
@@ -87,6 +91,7 @@ namespace OpenUI
                     return Eval(def, null);
                 }
                 case NodeKind.Member: return Get(Eval(n.Items[0], sc), n.Name);
+                case NodeKind.Index: return At(Eval(n.Items[0], sc), Eval(n.Items[1], sc));
                 case NodeKind.Ternary: return Truthy(Eval(n.Items[0], sc)) ? Eval(n.Items[1], sc) : Eval(n.Items[2], sc);
                 case NodeKind.Unary:
                 {
@@ -173,6 +178,22 @@ namespace OpenUI
             if (obj is List<object> l) return l.Select(x => Get(x, field)).ToList(); // column pluck
             return null;
         }
+
+        /// <summary>`obj[idx]`: a numeric index on a list, a string key on an object. A null object or index, or an index out of range, gives null.</summary>
+        public static object At(object obj, object idx)
+        {
+            if (obj == null || idx == null) return null;
+            if (obj is List<object> l) { int k = (int)ToNum(idx); return k >= 0 && k < l.Count ? l[k] : null; }
+            if (obj is Dictionary<string, object> d) return d.TryGetValue(ToStr(idx), out var v) ? v : null;
+            return null;
+        }
+
+        // ---- form scope, validation and layout tokens: filled in by the spec-gap work ----
+        public void SetField(string form, string field, string value) { }
+        public object Field(string form, string field) => null;
+        public static Dictionary<string, object> ParseRules(string rules) => null;
+        public static string Validate(Dictionary<string, object> rules, string value) => null;
+        public static float GapPixels(string token) => 0f;
 
         static List<object> AsList(object v) => v as List<object> ?? new List<object>();
 

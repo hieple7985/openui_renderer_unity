@@ -1,11 +1,13 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.Linq;
 using System.Text;
+using System.Text.RegularExpressions;
 
 namespace OpenUI
 {
-    public enum NodeKind { Call, String, Number, Bool, Null, Array, Object, Ref, StateRef, Binary, Unary, Ternary, Member }
+    public enum NodeKind { Call, String, Number, Bool, Null, Array, Object, Ref, StateRef, Binary, Unary, Ternary, Member, Index }
 
     public sealed class Node
     {
@@ -29,7 +31,7 @@ namespace OpenUI
         /// <param name="complete">True once the stream has ended: a last line without a newline that ends in an identifier or number is then accepted.</param>
         public static Dictionary<string, Node> Parse(string text, out string root, bool complete = false)
         {
-            text = text ?? "";
+            text = ExtractProgram(text ?? "");
             var defs = new Dictionary<string, Node>();
             root = null;
             string first = null;
@@ -43,11 +45,66 @@ namespace OpenUI
                 Node n;
                 try { n = p.ParseExpr(); p.SkipWs(); if (!p.AtEnd) continue; }
                 catch (FormatException) { continue; }
+                catch (IndexOutOfRangeException) { continue; }
+                catch (InvalidOperationException) { continue; }
                 defs[id] = n;
                 if (first == null && n.Kind == NodeKind.Call && n.Name[0] != '@' && n.Name != "Query" && n.Name != "Mutation" && n.Name != "Action") first = id;
             }
             root = defs.ContainsKey("root") ? "root" : first;
             return defs;
+        }
+
+        static readonly Regex FenceLine = new Regex(@"^[ \t]*```[ \t]*([\w.+-]*)[ \t]*(.*?)[ \t]*$", RegexOptions.Compiled);
+        static readonly Regex StatementStart = new Regex(@"^[ \t]*\$?[A-Za-z_]\w*\s*=(?!=)", RegexOptions.Compiled);
+        static readonly Regex MarkerLine = new Regex(@"^\]\]>openui:([a-z]+)(?:\?.*)?$", RegexOptions.Compiled);
+        // A content marker that starts mid-line (followed by '?', end of line or end of text) begins a new line there.
+        static readonly Regex MidLineContent = new Regex(@"([^\n])(?=\]\]>openui:content(?:\?|$))", RegexOptions.Compiled);
+
+        /// <summary>
+        /// Finds the program in a message, the way the reference parser does: the last `]]>openui:content` section of a stored
+        /// message, else the code inside Markdown fences, else the text as written. Lets a host pass a whole message.
+        /// While a message streams, a section is used once its marker line has arrived.
+        /// </summary>
+        public static string ExtractProgram(string text)
+        {
+            text = MidLineContent.Replace(text.Replace("\r\n", "\n").Replace("\r", "\n"), "$1\n");
+            var lines = text.Split('\n');
+
+            var kinds = new List<string>(); var at = new List<int>();
+            for (int i = 0; i < lines.Length; i++)
+            {
+                var m = MarkerLine.Match(lines[i]);
+                if (m.Success) { kinds.Add(m.Groups[1].Value); at.Add(i); }
+            }
+            if (kinds.Count > 0)
+            {
+                int win = kinds.LastIndexOf("content");
+                if (win < 0) return text; // only context/end so far: keep what is there until a content section arrives
+                int from = at[win] + 1, to = lines.Length;
+                for (int k = win + 1; k < kinds.Count; k++) { to = at[k]; break; } // the next marker of any kind ends the section
+                return string.Join("\n", lines.Skip(from).Take(to - from));
+            }
+
+            var blocks = new List<string>(); var outside = new List<string>();
+            List<string> body = null; bool script = false;
+            foreach (var raw in lines)
+            {
+                var f = FenceLine.Match(raw);
+                if (f.Success)
+                {
+                    if (body != null) { if (!script) blocks.Add(string.Join("\n", body)); body = null; script = false; continue; }
+                    string tag = f.Groups[1].Value, code = f.Groups[2].Value;
+                    script = tag.Equals("openui-js", StringComparison.OrdinalIgnoreCase);
+                    body = code.Length == 0 ? new List<string>() : new List<string> { tag + " " + code };
+                    continue;
+                }
+                if (body != null) body.Add(raw); else outside.Add(raw);
+            }
+            if (body != null && !script) blocks.Add(string.Join("\n", body)); // an unterminated fence runs to the end of the text
+            if (blocks.Count == 0) return text;
+            var joined = blocks.Where(b => b.Trim().Length > 0).ToList();
+            if (joined.Any(b => StatementStart.IsMatch(b.TrimStart()))) return string.Join("\n", joined);
+            return outside.Any(l => StatementStart.IsMatch(l)) ? string.Join("\n", outside) : string.Join("\n", joined);
         }
 
         // The first '=' that is not part of ==, !=, <=, >=.
@@ -62,36 +119,96 @@ namespace OpenUI
             return -1;
         }
 
-        // Splits on newlines that sit outside strings and brackets; an unterminated trailing statement is dropped.
+        // A statement continues past a newline inside unclosed brackets, inside an unterminated string, and while a ternary is open.
+
+        // Cuts the text into statements. A trailing statement that is still growing (unbalanced brackets, open string, bare identifier)
+        // is left out until it is complete, which is what makes a streamed prefix safe to parse.
         static List<string> SplitStatements(string s, bool complete)
         {
             var res = new List<string>();
-            var sb = new StringBuilder();
-            int depth = 0; bool inStr = false;
-            for (int i = 0; i < s.Length; i++)
+            var lines = s.Split('\n');
+            for (int i = 0; i < lines.Length; )
             {
-                char c = s[i];
-                if (inStr)
+                int used; bool closed;
+                var stmt = ReadStatement(lines, i, out used, out closed);
+                i += used;
+                if (stmt.Trim().Length == 0) continue;
+                // A statement is accepted when a newline ended it. The last line of the text has no newline yet: it counts only when the
+                // stream is complete, or when it already ends in a closing bracket or quote (a bare identifier or number may still grow).
+                if (!closed && !(complete || LooksFinished(stmt))) continue;
+                res.Add(stmt);
+            }
+            return res;
+        }
+
+        // Reads one statement starting at lines[from]; returns how many lines it used.
+        // A line that has no closing newline yet is still growing, so the statement is only ended by a line that is fully there.
+        static string ReadStatement(string[] lines, int from, out int used, out bool closedByNewline)
+        {
+            var sb = new StringBuilder();
+            int depth = 0, ternaries = 0; char quote = '\0';
+            used = 0; closedByNewline = false;
+            for (int i = from; i < lines.Length; i++)
+            {
+                used++;
+                bool lineComplete = i + 1 < lines.Length;        // the split leaves no empty tail after a final newline-less line
+                var line = StripComment(lines[i], ref quote);
+                if (i > from) sb.Append('\n');
+                sb.Append(line);
+                if (!lineComplete) break;                        // wait for the rest of this line
+                if (quote != '\0') continue;                     // a string can span lines
+                foreach (char c in line)
                 {
-                    sb.Append(c);
-                    if (c == '\\' && i + 1 < s.Length) sb.Append(s[++i]);
-                    else if (c == '"') inStr = false;
+                    if (c == '(' || c == '[' || c == '{') depth++;
+                    else if (c == ')' || c == ']' || c == '}') depth = Math.Max(0, depth - 1);
+                    else if (c == '?') ternaries++;
+                    else if (c == ':' && ternaries > 0) ternaries--;
+                }
+                if (depth > 0 || ternaries > 0) continue;        // brackets or a ternary still open
+                // The line is balanced, but the next line may hold the '?' of the ternary this line is the condition of. Hold the
+                // statement without counting that '?': it is counted when its own line is read.
+                if (i + 1 < lines.Length && StartsTernaryArm(lines[i + 1])) continue;
+                closedByNewline = true;
+                return sb.ToString();
+            }
+            // Ran out of lines with something still open, or on a line that has no newline yet.
+            return sb.ToString();
+        }
+
+        // True when a line starts with '?' outside a string or comment, which continues the statement above it.
+        static bool StartsTernaryArm(string line)
+        {
+            char quote = '\0';
+            var t = StripComment(line, ref quote).TrimStart();
+            return t.Length > 0 && t[0] == '?';
+        }
+
+        // Removes a // or # comment that is outside a string. quote carries the open string across lines.
+        static string StripComment(string line, ref char quote)
+        {
+            for (int i = 0; i < line.Length; i++)
+            {
+                char c = line[i];
+                if (quote != '\0')
+                {
+                    if (c == '\\' && quote == '"' && i + 1 < line.Length) i++;
+                    else if (c == quote) quote = '\0';
                     continue;
                 }
-                if (c == '"') { inStr = true; sb.Append(c); }
-                else if (c == '(' || c == '[' || c == '{') { depth++; sb.Append(c); }
-                else if (c == ')' || c == ']' || c == '}') { depth = Math.Max(0, depth - 1); sb.Append(c); }
-                else if (c == '\n' && depth <= 0)
-                {
-                    if (sb.ToString().Trim().Length > 0) res.Add(sb.ToString());
-                    sb.Clear(); depth = 0;
-                }
-                else sb.Append(c);
+                if (c == '"' || c == '\'') { quote = c; continue; }
+                if (c == '/' && i + 1 < line.Length && line[i + 1] == '/') return line.Substring(0, i);
+                if (c == '#') return line.Substring(0, i);
             }
-            // Trailing statement without a newline: a bare identifier or number may still be growing, so only a closed bracket or string counts as complete.
-            var tail = sb.ToString().TrimEnd();
-            if (!inStr && depth == 0 && tail.Length > 0 && (complete || ")]}\"".IndexOf(tail[tail.Length - 1]) >= 0)) res.Add(tail);
-            return res;
+            return line;
+        }
+
+        static bool LooksFinished(string stmt)
+        {
+            var t = stmt.TrimEnd();
+            if (t.Length == 0) return false;
+            char last = t[t.Length - 1];
+            // A number, identifier, true/false/null or a reference may still grow into something else.
+            return last == ')' || last == ']' || last == '}' || last == '"' || last == '\'';
         }
 
         static bool IsIdent(string s)
@@ -212,13 +329,25 @@ namespace OpenUI
             Node ParsePostfix()
             {
                 var n = ParsePrimary();
-                while (i < s.Length && s[i] == '.' && i + 1 < s.Length && (char.IsLetter(s[i + 1]) || s[i + 1] == '_'))
+                while (true)
                 {
-                    i++; int st = i;
-                    while (i < s.Length && (char.IsLetterOrDigit(s[i]) || s[i] == '_')) i++;
-                    n = new Node { Kind = NodeKind.Member, Name = s.Substring(st, i - st), Items = { n } };
+                    if (i < s.Length && s[i] == '.' && i + 1 < s.Length && (char.IsLetter(s[i + 1]) || s[i + 1] == '_'))
+                    {
+                        i++; int st = i;
+                        while (i < s.Length && (char.IsLetterOrDigit(s[i]) || s[i] == '_')) i++;
+                        n = new Node { Kind = NodeKind.Member, Name = s.Substring(st, i - st), Items = { n } };
+                    }
+                    else if (i < s.Length && s[i] == '[')
+                    {
+                        i++;
+                        var idx = ParseExpr();
+                        SkipWs();
+                        if (i >= s.Length || s[i] != ']') throw new FormatException("expected ]");
+                        i++;
+                        n = new Node { Kind = NodeKind.Index, Items = { n, idx } };
+                    }
+                    else return n;
                 }
-                return n;
             }
 
             Node ParsePrimary()
@@ -227,6 +356,7 @@ namespace OpenUI
                 if (AtEnd) throw new FormatException("eof");
                 char c = s[i];
                 if (c == '"') return new Node { Kind = NodeKind.String, Str = ReadString() };
+                if (c == '\'') return new Node { Kind = NodeKind.String, Str = ReadSingleQuoted() };
                 if (c == '(') { i++; var inner = ParseExpr(); if (!Eat(")")) throw new FormatException("expected )"); return inner; }
                 if (c == '[') { i++; var n = new Node { Kind = NodeKind.Array }; ReadList(n.Items, ']'); return n; }
                 if (c == '{') return ReadObject();
@@ -296,6 +426,26 @@ namespace OpenUI
                         char e = s[i++];
                         if (e == 'u' && i + 4 <= s.Length && int.TryParse(s.Substring(i, 4), NumberStyles.HexNumber, CultureInfo.InvariantCulture, out var cp)) { sb.Append((char)cp); i += 4; }
                         else sb.Append(e == 'n' ? '\n' : e == 't' ? '\t' : e == 'r' ? '\r' : e);
+                    }
+                    else sb.Append(c);
+                }
+                throw new FormatException("unterminated string");
+            }
+
+            // Single-quoted strings decode only \' \\ \n and \t; any other escape keeps the escaped character.
+            string ReadSingleQuoted()
+            {
+                var sb = new StringBuilder(); i++;
+                while (i < s.Length)
+                {
+                    char c = s[i++];
+                    if (c == '\'') return sb.ToString();
+                    if (c == '\\' && i < s.Length)
+                    {
+                        char e = s[i++];
+                        if (e == 'n') sb.Append('\n');
+                        else if (e == 't') sb.Append('\t');
+                        else sb.Append(e); // covers \' and \\ as well as \x -> x
                     }
                     else sb.Append(c);
                 }

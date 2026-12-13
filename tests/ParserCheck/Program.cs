@@ -87,4 +87,5 @@ A(OpenUILang.Parse("x = )\ny = Stack([])\n",out _).ContainsKey("y"),"stray close
 var fullText="root = Stack([a, b])\na = TextContent(\"hi\" + \" there\")\nb = Button(\"Go\", @Set($v, 1))\n$v = 0\n";
 var finalDefs=OpenUILang.Parse(fullText,out _);
 for(int i=0;i<=fullText.Length;i++){var p=OpenUILang.Parse(fullText.Substring(0,i),out _);foreach(var kv in p)A(kv.Value.Kind==finalDefs[kv.Key].Kind&&kv.Value.Items.Count==finalDefs[kv.Key].Items.Count,"stable "+kv.Key+"@"+i);}
-Console.WriteLine("PARSER OK");}}
+Console.WriteLine("PARSER OK");
+var gaps=GapCheck.Run(); if(gaps>0){Console.WriteLine("GAP CHECKS FAILED: "+gaps);Environment.Exit(1);}}}
