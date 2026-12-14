@@ -71,9 +71,25 @@ namespace OpenUI
             if (rebuildAt >= 0 && Time.unscaledTime >= rebuildAt) { rebuildAt = -1; Rebuild(); }
         }
 
+        /// <summary>
+        /// The blocks are laid out by the renderer's own GameObject. A host that did not add a layout group gets a vertical one that fills the width
+        /// and grows with the content (put the renderer inside a ScrollRect's content to scroll it). An existing layout group is left alone.
+        /// </summary>
+        void EnsureLayout()
+        {
+            if (GetComponent<LayoutGroup>() == null)
+            {
+                var v = gameObject.AddComponent<VerticalLayoutGroup>();
+                v.childControlWidth = v.childControlHeight = true; v.childForceExpandWidth = true; v.childForceExpandHeight = false;
+            }
+            if (GetComponent<ContentSizeFitter>() == null)
+                gameObject.AddComponent<ContentSizeFitter>().verticalFit = ContentSizeFitter.FitMode.PreferredSize;
+        }
+
         void Rebuild()
         {
             rebuildAt = -1;
+            EnsureLayout();
             object root = null;
             if (rootId != null && runtime.Defs.TryGetValue(rootId, out var def))
             {
@@ -132,6 +148,41 @@ namespace OpenUI
             var go = new GameObject(name, typeof(RectTransform));
             go.transform.SetParent(parent, false);
             return go;
+        }
+
+        /// <summary>
+        /// Maps Stack/Card `align` (cross axis) and `justify` (main axis). Only set when given, so a component without them keeps the default layout.
+        /// between, around and evenly add flexible spacers, which only have an effect when the container is wider/taller than its content (a row usually is).
+        /// </summary>
+        void ApplyAlignment(GameObject go, bool row, string align, string justify)
+        {
+            if (align.Length == 0 && justify.Length == 0) return;
+            var g = go.GetComponent<HorizontalOrVerticalLayoutGroup>();
+            int Pos(string v) => v == "center" ? 1 : v == "end" ? 2 : 0;   // start, center, end
+            int main = Pos(justify), cross = Pos(align);
+            bool stretch = align == "stretch";
+            // TextAnchor is laid out row-major: 0..2 upper left/center/right, 3..5 middle, 6..8 lower.
+            int col = row ? main : cross, rw = row ? cross : main;
+            if (!stretch || justify.Length > 0 || row) g.childAlignment = (TextAnchor)(rw * 3 + col);
+            if (stretch) { if (row) g.childForceExpandHeight = true; else g.childForceExpandWidth = true; }
+            else if (align.Length > 0) { if (row) g.childForceExpandHeight = false; else g.childForceExpandWidth = false; }
+            if (justify == "between" || justify == "around" || justify == "evenly")
+            {
+                var kids = new List<Transform>();
+                foreach (Transform t in go.transform) kids.Add(t);
+                if (kids.Count < 2 && justify == "between") return;
+                float edge = justify == "between" ? 0f : justify == "around" ? 0.5f : 1f;
+                for (int i = kids.Count; i >= 0; i--)
+                {
+                    bool atEdge = i == 0 || i == kids.Count;
+                    float flex = atEdge ? edge : 1f;
+                    if (flex <= 0f) continue;
+                    var sp = NewRect("Spacer", go.transform);
+                    var le = sp.AddComponent<LayoutElement>();
+                    if (row) le.flexibleWidth = flex; else le.flexibleHeight = flex;
+                    sp.transform.SetSiblingIndex(i);
+                }
+            }
         }
 
         GameObject Group(string name, Transform parent, bool horizontal, float gap)
@@ -193,6 +244,7 @@ namespace OpenUI
                     var go = Group(n.Name, parent, row, OpenUIRuntime.GapPixels(S(b, card ? 3 : 2)));
                     if (card) { go.AddComponent<Image>().color = S(b, 1) == "clear" ? Color.clear : new Color(0.95f, 0.95f, 0.97f); go.GetComponent<HorizontalOrVerticalLayoutGroup>().padding = new RectOffset(12, 12, 12, 12); }
                     Children(P(b, 0), go.transform);
+                    ApplyAlignment(go, row, S(b, card ? 4 : 3), S(b, card ? 5 : 4));
                     break;
                 }
                 case "Separator":

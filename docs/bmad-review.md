@@ -13,7 +13,7 @@ real and harmful were fixed.
 
 ## Known and left alone
 - Every chunk re-parses the whole text (O(n^2)); fine for answer-sized text, not for very long streams.
-- `Stack` and `Card` `justify` and `wrap` are not mapped; only `gap` tokens are.
+- `Stack` and `Card` `wrap` is not mapped (needs a flow layout). `align` and `justify` are, in `ApplyAlignment`.
 - The Query refresh interval (fourth argument) is ignored, and queries run synchronously on the calling thread.
 - Form state from a stored message's `context` section is not restored; in the reference that is the host's job.
 - The Select's option list is drawn inline and pushes the content below it down. It is not an overlay, so a renderer inside a fixed-height panel without a ScrollRect can push content out of view.

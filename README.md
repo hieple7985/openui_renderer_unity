@@ -25,6 +25,8 @@ r.OnEvent += e => Debug.Log(e.Type + " " + e.Message);      // @ToAssistant, @Op
 r.SetText(textReceivedSoFar);                               // call on every streamed chunk
 ```
 
+If the GameObject has no layout group, the renderer adds a vertical one and a content size fitter (it fills the width and grows with its content; put it in a ScrollRect's content to scroll). Add your own layout group first to keep full control.
+
 `SetText` takes the full text so far, and returns early when the text has not changed. Statements still open (unclosed bracket or string)
 are skipped until they complete, and forward references resolve once the target statement arrives. A whole message can be passed as is:
 a program inside Markdown fences, or a stored message with `]]>openui:` markers, is found automatically.
@@ -61,9 +63,9 @@ Checked against the reference implementation's source (thesysdev/openui) on 2026
 | Form scope: each form keeps its own field values; events carry `FormName` and that form's state | yes |
 | Validation rules: required, email, url, numeric, min, max, minLength, maxLength, pattern; a primary button validates its form first | yes |
 | Components: Stack, Card, CardHeader, TextContent, Tag, Callout, Separator, Button, Buttons, Form, FormControl, Input, TextArea, Select/SelectItem, Tabs/TabItem, Table/Col, BarChart, LineChart, AreaChart, HorizontalBarChart, PieChart, Series | yes |
-| Stack and Card `gap` tokens | yes |
+| Stack and Card `gap`, `align` and `justify` (start, center, end; between, around and evenly add spacers) | yes |
 
-Not covered: `justify` and `wrap` on Stack and Card, the Query refresh interval, restoring form state from a stored message's context,
+Not covered: `wrap` on Stack and Card, the Query refresh interval, restoring form state from a stored message's context,
 table pagination, and these library components: Accordion, Steps, Carousel, Modal, the card blocks, EditableTable, the image and icon
 components, Slider, DatePicker, CheckBoxGroup, RadioGroup, SwitchGroup, Chips, OptionCards, EntityList, ListBlock, the inline card
 building blocks. An unsupported component renders as a red `[Name]` placeholder.

@@ -235,6 +235,41 @@ namespace OpenUI.Tests
             finally { go.transform.SetParent(null, false); Object.DestroyImmediate(canvasGo); }
         }
 
+        // Stack justify: the main axis of a row is placed at the start, the end, or spread between the children.
+        [Test]
+        public void RowJustifyPlacesChildrenAlongTheRow()
+        {
+            var canvasGo = new GameObject("C", typeof(Canvas));
+            go.transform.SetParent(canvasGo.transform, false);
+            try
+            {
+                ((RectTransform)go.transform).sizeDelta = new Vector2(400, 600);
+                float LeftOf(string justify, string text, out float rightOfLast)
+                {
+                    r.SetText("root = Stack([TextContent(\"AAA\"), TextContent(\"BBB\")], \"row\", \"m\", \"start\", \"" + justify + "\")\n", true);
+                    Canvas.ForceUpdateCanvases();
+                    for (int i = 0; i < 3; i++) LayoutRebuilder.ForceRebuildLayoutImmediate((RectTransform)go.transform);
+                    var root = (RectTransform)go.transform;
+                    var c = new Vector3[4];
+                    Find("BBB").rectTransform.GetWorldCorners(c);
+                    rightOfLast = root.InverseTransformPoint(c[2]).x - root.rect.xMin;
+                    Find(text).rectTransform.GetWorldCorners(c);
+                    return root.InverseTransformPoint(c[0]).x - root.rect.xMin;
+                }
+                float right;
+                float startLeft = LeftOf("start", "AAA", out right);
+                float pairWidth = right;
+                Assert.Less(pairWidth, 390f, "the pair is narrower than the row, so there is room to move it");
+                float endLeft = LeftOf("end", "AAA", out right);
+                Assert.AreEqual(400f - pairWidth, endLeft, 1f, "end moves the pair to the right edge");
+                Assert.AreEqual(400f, right, 1f);
+                float betweenLeft = LeftOf("between", "AAA", out right);
+                Assert.AreEqual(startLeft, betweenLeft, 1f, "between keeps the first child at the start");
+                Assert.AreEqual(400f, right, 1f, "between puts the last child at the end");
+            }
+            finally { go.transform.SetParent(null, false); Object.DestroyImmediate(canvasGo); }
+        }
+
         [Test]
         public void TabSelectionSurvivesRebuilds()
         {
