@@ -422,11 +422,11 @@ namespace OpenUI
             var rules = rulesNode != null && rulesNode.Kind == NodeKind.Object
                 ? rulesNode.Fields.Where(f => !(P2(b, f.Value) is bool pb && !pb) && P2(b, f.Value) != null).ToDictionary(f => f.Key, f => P2(b, f.Value))
                 : null;
-            var infoHolder = NewRect("SelectField", parent);
-            var info = infoHolder.AddComponent<FieldInfo>();
+            // The group carries the field info itself: a plain wrapper rect has no preferred height, so the open list would overlap what follows.
+            var box = Group("Select", parent, false, 0);
+            var info = box.AddComponent<FieldInfo>();
             info.form = form; info.field = name; info.key = key; info.rules = rules; info.required = rules != null && rules.ContainsKey("required");
             fieldRules[key] = info;
-            var box = Group("Select", infoHolder.transform, false, 0);
 
             var bound = b.Node.Arg(4);
             bool isVar = bound != null && bound.Kind == NodeKind.StateRef;

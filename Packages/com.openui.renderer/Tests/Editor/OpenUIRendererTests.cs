@@ -210,6 +210,31 @@ namespace OpenUI.Tests
             Assert.IsNotNull(Find("Showing last 7 days"), AllText());
         }
 
+        // An open Select pushes the content below it down instead of being drawn over it.
+        [Test]
+        public void OpenSelectDoesNotOverlapTheNextBlock()
+        {
+            var canvasGo = new GameObject("C", typeof(Canvas));
+            go.transform.SetParent(canvasGo.transform, false);
+            try
+            {
+                ((RectTransform)go.transform).sizeDelta = new Vector2(400, 600);
+                r.SetText(
+                    "root = Stack([sel, after])\n" +
+                    "sel = Select(\"d\", [SelectItem(\"a\", \"Alpha\"), SelectItem(\"b\", \"Beta\"), SelectItem(\"c\", \"Gamma\")])\n" +
+                    "after = TextContent(\"After the select\")\n", true);
+                SelectTrigger().onClick.Invoke();
+                Canvas.ForceUpdateCanvases();
+                for (int i = 0; i < 3; i++) LayoutRebuilder.ForceRebuildLayoutImmediate((RectTransform)go.transform);
+                var options = go.GetComponentsInChildren<RectTransform>(true).First(t => t.name == "Options");
+                var after = Find("After the select").rectTransform;
+                var oc = new Vector3[4]; var ac = new Vector3[4];
+                options.GetWorldCorners(oc); after.GetWorldCorners(ac);
+                Assert.IsTrue(oc[0].y >= ac[1].y - 0.5f, "options bottom " + oc[0].y + " is below the top of the next text " + ac[1].y);
+            }
+            finally { go.transform.SetParent(null, false); Object.DestroyImmediate(canvasGo); }
+        }
+
         [Test]
         public void TabSelectionSurvivesRebuilds()
         {
