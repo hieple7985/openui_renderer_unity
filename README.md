@@ -80,8 +80,9 @@ Parser and evaluator (`Runtime/Parser`) have no Unity dependency.
   demo's layout (every control must be inside the visible panel), validation, mutation success and failure callouts, form scope, the
   dropdown Select (open list does not overlap what follows), tabs, charts, table alignment, Stack justify, ResetSession, and a self-referencing component. Run them from the Test Runner after adding the package to `testables`,
   or with `-runTests -testPlatform EditMode`.
+- One Play mode test (`Tests/Runtime`) runs the demo: it streams to the end and a Select click changes the summary after the deferred rebuild. Run it with `-testPlatform PlayMode`.
 - The demo was also run in a real Play mode session: 15 scripted steps pass, each captured in a screenshot, with no exceptions logged.
   The video above is cut from that recording.
 - Review notes: [docs/bmad-review.md](docs/bmad-review.md).
-- Not checked: Unity versions other than 6000.3 and 2022.3, Play mode after the latest layout changes, and a real model producing the OpenUI Lang (the sample is written by hand in the form
+- Not checked: Unity versions other than 6000.3 and 2022.3, a recorded Play mode session after the latest layout changes (the Play mode test passes), and a real model producing the OpenUI Lang (the sample is written by hand in the form
   a model produces).
