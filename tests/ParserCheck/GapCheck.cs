@@ -186,6 +186,55 @@ static class GapCheck
             A(rt0.QueryRefreshSeconds == 0, "Q-01", "no interval, no refresh");
         }
 
+        // Fuzz: model output can be cut anywhere or contain stray characters. Parsing and evaluating must never throw or hang.
+        {
+            const string seed =
+                "root = Stack([header, filter, summary, form, rows], \"column\", \"m\")\n" +
+                "# comment\n$days = \"7\"\n$title = ''\n" +
+                "header = Card([CardHeader(\"Q4 \\\"report\\\"\", 'it\\'s'), table], \"card\", \"row\", \"l\")\n" +
+                "table = Table([Col(\"Region\", [\"EMEA\", \"APAC\"]), Col(\"Revenue\", [1.2, 0.9e1])])\n" +
+                "filter = FormControl(\"Range\", Select(\"days\", [SelectItem(\"7\", \"7 days\")], null, null, $days))\n" +
+                "summary = TextContent(\"Total \" + @Sum([4, 7, 9]) * ($days == \"30\" ? 4 : 1) + data.rows[0].a)\n" +
+                "data = Query(\"t\", {d: $days}, {rows: [{a: 1}]}, 5)\n" +
+                "m = Mutation(\"save\", {title: $title})\n" +
+                "form = Form(\"f\", Buttons([b]), [FormControl(\"T\", Input(\"title\", \"x\", \"text\", {required: true, minLength: 3}, $title))])\n" +
+                "b = Button(\"Save\", Action([@Run(m), @Reset($title)]), \"primary\")\n" +
+                "rows = @Each(data.rows, \"r\", Tag(r.a))\n";
+            var rnd = new Random(12345);
+            const string junk = "()[]{}\"'\\,:=$@#/+-*%<>!&|?.\n 0a";
+            int bad = 0; string firstBad = null;
+            for (int it = 0; it < 4000 && bad == 0; it++)
+            {
+                var sb = new System.Text.StringBuilder(seed);
+                int edits = 1 + rnd.Next(4);
+                for (int e = 0; e < edits; e++)
+                {
+                    int at = rnd.Next(sb.Length + 1);
+                    switch (rnd.Next(4))
+                    {
+                        case 0: if (at < sb.Length) sb.Remove(at, Math.Min(1 + rnd.Next(6), sb.Length - at)); break;
+                        case 1: sb.Insert(at, junk[rnd.Next(junk.Length)]); break;
+                        case 2: if (at < sb.Length) sb[at] = junk[rnd.Next(junk.Length)]; break;
+                        default: sb.Length = at; break; // cut the stream here
+                    }
+                }
+                var text = sb.ToString();
+                try
+                {
+                    foreach (var complete in new[] { false, true })
+                    {
+                        var defs = OpenUILang.Parse(text, out var root, complete);
+                        var rt = new OpenUIRuntime { ToolProvider = (t, a) => { if (rnd.Next(3) == 0) throw new Exception("down"); return null; } };
+                        rt.Load(defs);
+                        foreach (var kv in defs) rt.Eval(kv.Value, null);
+                        foreach (var kv in defs) if (kv.Value.Kind == NodeKind.Call && kv.Value.Name == "Action") rt.Run(kv.Value, null, e => { }, "b");
+                    }
+                }
+                catch (Exception ex) { bad++; firstBad = ex.GetType().Name + ": " + ex.Message + "\ninput: " + text; }
+            }
+            A(bad == 0, "F-01", "4000 mutated inputs parse and evaluate without throwing; first failure " + firstBad);
+        }
+
         Console.WriteLine(failed == 0 ? "GAPCHECK OK" : "GAPCHECK FAILED " + failed);
         return failed;
     }
