@@ -516,16 +516,32 @@ namespace OpenUI
             btn.onClick.AddListener(() => list.SetActive(!list.activeSelf));
         }
 
+        // Drawn as rows of equal-width cells, so a cell that wraps to two lines, or a column shorter than the others, does not shift the rows below it.
         void BuildTable(Bound b, Transform parent)
         {
-            var go = NewRect("Table", parent);
-            var row = go.AddComponent<HorizontalLayoutGroup>(); row.spacing = 12; row.childForceExpandHeight = false; row.childControlWidth = row.childControlHeight = true;
-            go.AddComponent<ContentSizeFitter>().verticalFit = ContentSizeFitter.FitMode.PreferredSize;
-            foreach (var col in Comps(b, 0).Where(c => c.Node.Name == "Col"))
+            var cols = Comps(b, 0).Where(c => c.Node.Name == "Col").ToList();
+            if (cols.Count == 0) return;
+            var cells = cols.Select(c => Flat(P(c, 1))).ToList();
+            int rows = cells.Max(c => c.Count);
+            var table = Group("Table", parent, false, 4);
+            for (int r = -1; r < rows; r++) // -1 is the header row
             {
-                var cg = Group("Col", go.transform, false, 2);
-                Label(S(col, 0), cg.transform, fontSize, FontStyle.Bold);
-                foreach (var cell in Flat(P(col, 1))) Label(OpenUIRuntime.ToStr(cell), cg.transform, fontSize);
+                var row = Group(r < 0 ? "Header" : "Row", table.transform, true, 12);
+                var rg = row.GetComponent<HorizontalLayoutGroup>();
+                rg.childForceExpandWidth = false; rg.childAlignment = TextAnchor.UpperLeft;
+                for (int c = 0; c < cols.Count; c++)
+                {
+                    var text = r < 0 ? S(cols[c], 0) : r < cells[c].Count ? OpenUIRuntime.ToStr(cells[c][r]) : "";
+                    var label = Label(text, row.transform, fontSize, r < 0 ? FontStyle.Bold : FontStyle.Normal);
+                    var le = label.gameObject.AddComponent<LayoutElement>();
+                    le.flexibleWidth = 1; le.preferredWidth = 0; // equal columns; the text wraps inside its cell
+                }
+                if (r < 0)
+                {
+                    var line = NewRect("HeaderLine", table.transform);
+                    line.AddComponent<Image>().color = new Color(0.85f, 0.85f, 0.88f);
+                    line.AddComponent<LayoutElement>().minHeight = 1;
+                }
             }
         }
 

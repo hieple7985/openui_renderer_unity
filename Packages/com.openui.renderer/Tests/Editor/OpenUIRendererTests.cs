@@ -270,6 +270,27 @@ namespace OpenUI.Tests
             finally { go.transform.SetParent(null, false); Object.DestroyImmediate(canvasGo); }
         }
 
+        // Cells of one row sit at the same height even when a column is shorter or a cell wraps.
+        [Test]
+        public void TableRowsStayAlignedWithUnequalColumns()
+        {
+            var canvasGo = new GameObject("C", typeof(Canvas));
+            go.transform.SetParent(canvasGo.transform, false);
+            try
+            {
+                ((RectTransform)go.transform).sizeDelta = new Vector2(300, 600);
+                r.SetText(
+                    "root = Table([Col(\"Name\", [\"a very long first cell that has to wrap onto a second and third line inside its column\", \"second\"]), Col(\"Value\", [\"1\"])])\n", true);
+                Canvas.ForceUpdateCanvases();
+                for (int i = 0; i < 3; i++) LayoutRebuilder.ForceRebuildLayoutImmediate((RectTransform)go.transform);
+                float Top(string text) { var c = new Vector3[4]; Find(text).rectTransform.GetWorldCorners(c); return c[1].y; }
+                Assert.AreEqual(Top("a very long"), Top("1"), 0.5f, "the first row's cells share one top edge");
+                Assert.Less(Top("second"), Top("a very long"), "the second row is below the first");
+                Assert.IsNotNull(Find("Value"), "header drawn");
+            }
+            finally { go.transform.SetParent(null, false); Object.DestroyImmediate(canvasGo); }
+        }
+
         [Test]
         public void TabSelectionSurvivesRebuilds()
         {
