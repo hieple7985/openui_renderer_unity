@@ -63,9 +63,10 @@ Checked against the reference implementation's source (thesysdev/openui) on 2026
 | Form scope: each form keeps its own field values; events carry `FormName` and that form's state | yes |
 | Validation rules: required, email, url, numeric, min, max, minLength, maxLength, pattern; a primary button validates its form first | yes |
 | Components: Stack, Card, CardHeader, TextContent, Tag, Callout, Separator, Button, Buttons, Form, FormControl, Input, TextArea, Select/SelectItem, Tabs/TabItem, Table/Col, BarChart, LineChart, AreaChart, HorizontalBarChart, PieChart, Series | yes |
+| Query refresh interval (fourth argument, in seconds, Play mode) | yes |
 | Stack and Card `gap`, `align` and `justify` (start, center, end; between, around and evenly add spacers) | yes |
 
-Not covered: `wrap` on Stack and Card, the Query refresh interval, restoring form state from a stored message's context,
+Not covered: `wrap` on Stack and Card, asynchronous queries, restoring form state from a stored message's context,
 table pagination, and these library components: Accordion, Steps, Carousel, Modal, the card blocks, EditableTable, the image and icon
 components, Slider, DatePicker, CheckBoxGroup, RadioGroup, SwitchGroup, Chips, OptionCards, EntityList, ListBlock, the inline card
 building blocks. An unsupported component renders as a red `[Name]` placeholder.

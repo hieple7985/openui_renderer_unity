@@ -69,7 +69,11 @@ namespace OpenUI
         void LateUpdate()
         {
             if (rebuildAt >= 0 && Time.unscaledTime >= rebuildAt) { rebuildAt = -1; Rebuild(); }
+            // A Query with a refresh interval (fourth argument, seconds) calls its tool again when the interval has passed.
+            if (refreshAt >= 0 && rebuildAt < 0 && Time.unscaledTime >= refreshAt) { runtime.RefreshQueries(); Rebuild(); }
         }
+
+        float refreshAt = -1;
 
         /// <summary>
         /// The blocks are laid out by the renderer's own GameObject. A host that did not add a layout group gets a vertical one that fills the width
@@ -90,6 +94,7 @@ namespace OpenUI
         {
             rebuildAt = -1;
             EnsureLayout();
+            runtime.QueryRefreshSeconds = 0;
             object root = null;
             if (rootId != null && runtime.Defs.TryGetValue(rootId, out var def))
             {
@@ -105,6 +110,7 @@ namespace OpenUI
             fieldRules.Clear(); // the FieldInfo components of the previous build are destroyed with it
             try { Build(root, transform); }
             catch (Exception e) { Debug.LogException(e); }
+            refreshAt = runtime.QueryRefreshSeconds > 0 && Application.isPlaying ? Time.unscaledTime + (float)Math.Max(1.0, runtime.QueryRefreshSeconds) : -1;
             runtime.PruneFields(touchedFields); // fields that are no longer on screen
             // Errors from editing belong to a field on screen; drop the ones whose field is gone or no longer has rules.
             foreach (var k in liveErrors.Keys.Where(k => !fieldRules.ContainsKey(k)).ToList()) liveErrors.Remove(k);

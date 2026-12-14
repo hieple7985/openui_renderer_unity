@@ -41,5 +41,27 @@ namespace OpenUI.Tests
             }
             finally { Object.Destroy(demoGo); }
         }
+
+        [UnityTest]
+        public IEnumerator QueryWithARefreshIntervalFetchesAgain()
+        {
+            var g = new GameObject("R", typeof(RectTransform));
+            var r = g.AddComponent<OpenUIRenderer>();
+            int calls = 0;
+            r.ToolProvider = (tool, args) => { calls++; return new System.Collections.Generic.Dictionary<string, object> { { "n", (double)calls } }; };
+            try
+            {
+                r.SetText("q = Query(\"count\", {}, {n: 0}, 1)\nroot = TextContent(\"calls: \" + q.n)\n", true);
+                yield return null; yield return null;
+                Assert.AreEqual(1, calls, "fetched once on the first build");
+                Assert.IsNotNull(Find(r, "calls: 1"));
+                float until = Time.realtimeSinceStartup + 3.5f;
+                while (calls < 2 && Time.realtimeSinceStartup < until) yield return null;
+                yield return null;
+                Assert.GreaterOrEqual(calls, 2, "the interval of 1 s refetched");
+                Assert.IsNotNull(Find(r, "calls: 2"), "the text shows the new result");
+            }
+            finally { Object.Destroy(g); }
+        }
     }
 }

@@ -354,6 +354,12 @@ namespace OpenUI
         static object Map(object v, Func<double, double> f) => v is List<object> l ? l.Select(x => (object)f(ToNum(x))).ToList() : (object)f(ToNum(v));
 
         // ---- queries & mutations ----
+        /// <summary>Shortest refresh interval (seconds) among the Queries evaluated since the host last set this to 0; 0 when none asks for refreshing.</summary>
+        public double QueryRefreshSeconds;
+
+        /// <summary>Drops cached query results, so the next evaluation calls the ToolProvider again.</summary>
+        public void RefreshQueries() { queryCache.Clear(); }
+
         object QueryValue(Node q, Scope sc)
         {
             var defaultsValue = Eval(q.Arg(2), sc);
@@ -361,6 +367,8 @@ namespace OpenUI
             var tool = ToStr(Eval(q.Arg(0), sc));
             var args = Eval(q.Arg(1), sc) as Dictionary<string, object> ?? new Dictionary<string, object>();
             var key = tool + "|" + KeyOf(args);
+            var every = ToNum(Eval(q.Arg(3), sc));
+            if (every > 0 && (QueryRefreshSeconds <= 0 || every < QueryRefreshSeconds)) QueryRefreshSeconds = every;
             if (queryCache.TryGetValue(key, out var cached)) return cached;
             try { return queryCache[key] = ToolProvider(tool, args) ?? defaultsValue; }
             catch (Exception) { return queryCache[key] = defaultsValue; } // cache the failure too so a down backend is not retried on every render

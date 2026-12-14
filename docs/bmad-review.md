@@ -14,7 +14,7 @@ real and harmful were fixed.
 ## Known and left alone
 - Every chunk re-parses the whole text (O(n^2)). Measured with plain .NET Release: 0.14 ms per chunk at 1.8 KB, 0.25 ms at 9 KB, 0.32 ms at 37 KB (11-character chunks), so parsing is not the cost. Each chunk also rebuilds the whole uGUI tree; that was not measured and is the part that would show up first on a very long answer.
 - `Stack` and `Card` `wrap` is not mapped (needs a flow layout). `align` and `justify` are, in `ApplyAlignment`.
-- The Query refresh interval (fourth argument) is ignored, and queries run synchronously on the calling thread.
+- Queries run synchronously on the calling thread. The refresh interval (fourth argument, seconds, at least 1) refetches in Play mode; with several queries the shortest interval applies to all of them.
 - Form state from a stored message's `context` section is not restored; in the reference that is the host's job.
 - The Select's option list is drawn inline and pushes the content below it down. It is not an overlay, so a renderer inside a fixed-height panel without a ScrollRect can push content out of view.
 - Tables are drawn as rows of equal-width cells (short columns leave empty cells), with no pagination and no per-column width.

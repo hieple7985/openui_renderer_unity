@@ -6,8 +6,9 @@
 - Runtime: mutation results (`status`, `data`, `error`), form scope, validation rules and messages, gap tokens.
 - Renderer: dropdown Select, Callout bound to a `$variable`, form validation before a primary button runs, Stack/Card `align` and `justify`,
   aligned table rows, `ResetSession()` for a new assistant message, a layout group added when the host has none.
+- Query refresh interval (fourth argument) refetches while playing.
 - Fixes: an open Select overlapped the block below it; Callout auto-hide timers; stale edit errors.
-- Not covered yet: `wrap`, Query refresh interval, restoring form state from a stored message, table pagination, several library components
+- Not covered yet: `wrap`, asynchronous queries, restoring form state from a stored message, table pagination, several library components
   (see the README coverage table).
 
 ## 0.1.0

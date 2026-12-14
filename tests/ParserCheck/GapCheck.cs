@@ -169,6 +169,23 @@ static class GapCheck
         A(OpenUIRuntime.GapPixels("none") == 0 && OpenUIRuntime.GapPixels("l") > OpenUIRuntime.GapPixels("s") && OpenUIRuntime.GapPixels("2xl") > OpenUIRuntime.GapPixels("xl"), "R-08", "token order");
         A(OpenUIRuntime.GapPixels("bogus") == OpenUIRuntime.GapPixels(null), "R-08", "unknown token falls back");
 
+        // Query refresh interval: the runtime reports the shortest one so the renderer can schedule a refetch
+        {
+            var d = OpenUILang.Parse("a = Query(\"x\", {}, {rows: []}, 30)\nb = Query(\"y\", {}, {rows: []}, 5)\nc = Query(\"z\", {}, {rows: []})\nroot = @Count(a.rows) + @Count(b.rows) + @Count(c.rows)\n", out var root, true);
+            var rt = new OpenUIRuntime { ToolProvider = (t, args) => new Dictionary<string, object> { { "rows", new List<object>() } } };
+            rt.Load(d);
+            rt.QueryRefreshSeconds = 0; rt.Eval(d[root], null);
+            A(rt.QueryRefreshSeconds == 5, "Q-01", "shortest interval wins: " + rt.QueryRefreshSeconds);
+            int calls = 0; rt.ToolProvider = (t, args) => { calls++; return new Dictionary<string, object> { { "rows", new List<object>() } }; };
+            rt.Eval(d[root], null); int first = calls; rt.Eval(d[root], null);
+            A(calls == first, "Q-01", "cached between refreshes");
+            rt.RefreshQueries(); rt.Eval(d[root], null);
+            A(calls > first, "Q-01", "RefreshQueries calls the tools again");
+            var rt0 = new OpenUIRuntime(); var d0 = OpenUILang.Parse("a = Query(\"x\", {}, {rows: []})\nroot = @Count(a.rows)\n", out var r0, true);
+            rt0.ToolProvider = (t, args) => null; rt0.Load(d0); rt0.Eval(d0[r0], null);
+            A(rt0.QueryRefreshSeconds == 0, "Q-01", "no interval, no refresh");
+        }
+
         Console.WriteLine(failed == 0 ? "GAPCHECK OK" : "GAPCHECK FAILED " + failed);
         return failed;
     }
