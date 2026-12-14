@@ -191,6 +191,16 @@ namespace OpenUI
             }
         }
 
+        // wrap: swap the row's layout group for a flow layout that starts a new line when a child does not fit.
+        void UseWrap(GameObject go, float gap)
+        {
+            var old = go.GetComponent<HorizontalLayoutGroup>();
+            var padding = old.padding;
+            DestroyImmediate(old);
+            var w = go.AddComponent<WrapLayoutGroup>();
+            w.spacing = gap; w.padding = padding;
+        }
+
         GameObject Group(string name, Transform parent, bool horizontal, float gap)
         {
             var go = NewRect(name, parent);
@@ -251,6 +261,7 @@ namespace OpenUI
                     if (card) { go.AddComponent<Image>().color = S(b, 1) == "clear" ? Color.clear : new Color(0.95f, 0.95f, 0.97f); go.GetComponent<HorizontalOrVerticalLayoutGroup>().padding = new RectOffset(12, 12, 12, 12); }
                     Children(P(b, 0), go.transform);
                     ApplyAlignment(go, row, S(b, card ? 4 : 3), S(b, card ? 5 : 4));
+                    if (row && OpenUIRuntime.Truthy(P(b, card ? 6 : 5))) UseWrap(go, OpenUIRuntime.GapPixels(S(b, card ? 3 : 2)));
                     break;
                 }
                 case "Separator":

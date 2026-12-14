@@ -64,9 +64,9 @@ Checked against the reference implementation's source (thesysdev/openui) on 2026
 | Validation rules: required, email, url, numeric, min, max, minLength, maxLength, pattern; a primary button validates its form first | yes |
 | Components: Stack, Card, CardHeader, TextContent, Tag, Callout, Separator, Button, Buttons, Form, FormControl, Input, TextArea, Select/SelectItem, Tabs/TabItem, Table/Col, BarChart, LineChart, AreaChart, HorizontalBarChart, PieChart, Series | yes |
 | Query refresh interval (fourth argument, in seconds, Play mode) | yes |
-| Stack and Card `gap`, `align` and `justify` (start, center, end; between, around and evenly add spacers) | yes |
+| Stack and Card `gap`, `align`, `justify` and `wrap` for rows (start, center, end; between, around and evenly add spacers) | yes |
 
-Not covered: `wrap` on Stack and Card, asynchronous queries, restoring form state from a stored message's context,
+Not covered: asynchronous queries, restoring form state from a stored message's context,
 table pagination, and these library components: Accordion, Steps, Carousel, Modal, the card blocks, EditableTable, the image and icon
 components, Slider, DatePicker, CheckBoxGroup, RadioGroup, SwitchGroup, Chips, OptionCards, EntityList, ListBlock, the inline card
 building blocks. An unsupported component renders as a red `[Name]` placeholder.
@@ -77,7 +77,7 @@ Parser and evaluator (`Runtime/Parser`) have no Unity dependency.
 
 - `dotnet run --project tests/ParserCheck`: parser, streaming prefixes, operators, state, functions, actions, queries, mutation status,
   form scope, validation, layout tokens. It exits non-zero on the first failure and also runs in CI.
-- Unity EditMode tests in `Packages/com.openui.renderer/Tests/Editor`: 27 tests, all passing on Unity 6000.3 and on Unity 2022.3.62 (with `com.unity.ugui` 1.0.0). They cover the sample, the
+- Unity EditMode tests in `Packages/com.openui.renderer/Tests/Editor`: 28 tests, all passing on Unity 6000.3 and on Unity 2022.3.62 (with `com.unity.ugui` 1.0.0). They cover the sample, the
   demo's layout (every control must be inside the visible panel), validation, mutation success and failure callouts, form scope, the
   dropdown Select (open list does not overlap what follows), tabs, charts, table alignment, Stack justify, ResetSession, and a self-referencing component. Run them from the Test Runner after adding the package to `testables`,
   or with `-runTests -testPlatform EditMode`.

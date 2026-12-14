@@ -292,6 +292,29 @@ namespace OpenUI.Tests
         }
 
         [Test]
+        public void RowWrapStartsANewLineWhenChildrenDoNotFit()
+        {
+            var canvasGo = new GameObject("C", typeof(Canvas));
+            go.transform.SetParent(canvasGo.transform, false);
+            try
+            {
+                ((RectTransform)go.transform).sizeDelta = new Vector2(150, 600);
+                string kids = string.Join(", ", Enumerable.Range(1, 6).Select(i => "Tag(\"item" + i + "\")"));
+                float TopOf(string text) { var c = new Vector3[4]; Find(text).rectTransform.GetWorldCorners(c); return c[1].y; }
+                r.SetText("root = Stack([" + kids + "], \"row\", \"s\", \"start\", \"start\", true)\n", true);
+                Canvas.ForceUpdateCanvases();
+                for (int i = 0; i < 3; i++) LayoutRebuilder.ForceRebuildLayoutImmediate((RectTransform)go.transform);
+                Assert.AreEqual(TopOf("item1"), TopOf("item2"), 0.5f, "the first two share a line");
+                Assert.Less(TopOf("item6"), TopOf("item1") - 1f, "the last one wrapped below the first line");
+                r.SetText("root = Stack([" + kids + "], \"row\", \"s\")\n", true); // without wrap: one line
+                Canvas.ForceUpdateCanvases();
+                for (int i = 0; i < 3; i++) LayoutRebuilder.ForceRebuildLayoutImmediate((RectTransform)go.transform);
+                Assert.AreEqual(TopOf("item1"), TopOf("item6"), 0.5f, "no wrap, one line");
+            }
+            finally { go.transform.SetParent(null, false); Object.DestroyImmediate(canvasGo); }
+        }
+
+        [Test]
         public void TabSelectionSurvivesRebuilds()
         {
             r.SetText(
