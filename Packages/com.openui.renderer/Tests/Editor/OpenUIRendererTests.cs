@@ -200,6 +200,17 @@ namespace OpenUI.Tests
         }
 
         [Test]
+        public void ResetSessionClearsFieldsAndVariablesForANewAnswer()
+        {
+            Stream(OpenUIDemo.DefaultSample);
+            Choose("30 days");
+            Assert.IsNotNull(Find("Showing last 30 days"), AllText());
+            r.ResetSession();
+            r.SetText(OpenUIDemo.DefaultSample, true);
+            Assert.IsNotNull(Find("Showing last 7 days"), AllText());
+        }
+
+        [Test]
         public void TabSelectionSurvivesRebuilds()
         {
             r.SetText(

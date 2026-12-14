@@ -29,9 +29,12 @@ r.SetText(textReceivedSoFar);                               // call on every str
 are skipped until they complete, and forward references resolve once the target statement arrives. A whole message can be passed as is:
 a program inside Markdown fences, or a stored message with `]]>openui:` markers, is found automatically.
 
-Pass `complete: true` with the last chunk. Until then the last line of the text counts only once it ends in a closing bracket or quote,
-so a line such as `x = 5` waits for its newline. This also means a statement whose last line has not ended yet can appear a moment
-before an operator that follows it arrives, as in the reference renderer.
+Pass `complete: true` with the last chunk. Until then a statement is accepted only once a newline ends it, so a half-arrived
+line such as `a = rows[1]` never shows up and then changes shape when `.name` arrives, as in the reference renderer.
+
+When a new assistant message replaces the old one, call `r.ResetSession()` before `SetText`. It clears field values, `$variable` changes,
+mutation results, cached queries, tab and Select choices. `SetText` does not do this by itself, because a host may re-send an edited
+version of the same message.
 
 ## Try it
 

@@ -216,6 +216,12 @@ namespace OpenUI
             }
         }
 
+        /// <summary>Forgets everything the user did: $variable changes, field values, mutation results and cached queries. Used when a new answer replaces the old one.</summary>
+        public void ResetSession()
+        {
+            State.Clear(); Form.Clear(); fields.Clear(); mutations.Clear(); queryCache.Clear();
+        }
+
         public string FieldKey(string form, string field) => (form ?? "") + "\u0001" + field;
 
         // ---- validation ----

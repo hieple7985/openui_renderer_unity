@@ -46,6 +46,15 @@ namespace OpenUI
             Rebuild();
         }
 
+        /// <summary>Clears user input and results (fields, $variable changes, tabs, selects, errors). Call it before SetText when a new assistant message replaces the old one. SetText does not guess, because a host may also re-send an edited version of the same message.</summary>
+        public void ResetSession()
+        {
+            runtime.ResetSession();
+            tabSelection.Clear(); selectChoice.Clear(); errors.Clear(); liveErrors.Clear();
+            lastText = null; // the next SetText parses again even if the text is identical
+            if (rootId != null) RequestRebuild();
+        }
+
         float rebuildAt = -1;
         int buildDepth, tabCounter;
         readonly HashSet<string> touchedFields = new HashSet<string>();
