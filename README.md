@@ -76,12 +76,12 @@ Parser and evaluator (`Runtime/Parser`) have no Unity dependency.
 
 - `dotnet run --project tests/ParserCheck`: parser, streaming prefixes, operators, state, functions, actions, queries, mutation status,
   form scope, validation, layout tokens. It exits non-zero on the first failure and also runs in CI.
-- Unity EditMode tests in `Packages/com.openui.renderer/Tests/Editor`: 23 tests, all passing on Unity 6000.3. They cover the sample, the
+- Unity EditMode tests in `Packages/com.openui.renderer/Tests/Editor`: 27 tests, all passing on Unity 6000.3 and on Unity 2022.3.62 (with `com.unity.ugui` 1.0.0). They cover the sample, the
   demo's layout (every control must be inside the visible panel), validation, mutation success and failure callouts, form scope, the
-  dropdown Select, tabs, charts, and a self-referencing component. Run them from the Test Runner after adding the package to `testables`,
+  dropdown Select (open list does not overlap what follows), tabs, charts, table alignment, Stack justify, ResetSession, and a self-referencing component. Run them from the Test Runner after adding the package to `testables`,
   or with `-runTests -testPlatform EditMode`.
 - The demo was also run in a real Play mode session: 15 scripted steps pass, each captured in a screenshot, with no exceptions logged.
   The video above is cut from that recording.
 - Review notes: [docs/bmad-review.md](docs/bmad-review.md).
-- Not checked: other Unity versions than 6000.3, and a real model producing the OpenUI Lang (the sample is written by hand in the form
+- Not checked: Unity versions other than 6000.3 and 2022.3, Play mode after the latest layout changes, and a real model producing the OpenUI Lang (the sample is written by hand in the form
   a model produces).
